@@ -239,7 +239,7 @@ export async function loadInstalledPlugins() {
         const beforeIds = new Set(Plugins.list().map(p => p.id));
 
         try {
-            const response = await fetch(entry.url);
+            const response = await fetch(entry.url, { signal: AbortSignal.timeout(15000) });
             if (!response.ok) throw new Error(`HTTP ${response.status}`);
             const source = await response.text();
 

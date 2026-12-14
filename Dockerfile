@@ -2,7 +2,7 @@
 
 # Immutable build/runtime inputs. Keep the human-readable tags for update
 # discovery; the digests are the authority used by every build.
-FROM node:22-slim@sha256:83f487e0a63425e5b4d146fb5e5be574bcbe1b7b843d3ebafdd95eaf7767a7e5 AS vendor-build
+FROM --platform=$BUILDPLATFORM node:22-slim@sha256:83f487e0a63425e5b4d146fb5e5be574bcbe1b7b843d3ebafdd95eaf7767a7e5 AS vendor-build
 
 WORKDIR /build
 
@@ -52,7 +52,9 @@ LABEL org.opencontainers.image.title="AI Editor" \
 
 ENV BASE_PATH=/
 
-COPY index.html /usr/share/nginx/html/
+COPY index.html /opt/ai-editor/index.template.html
+COPY workbench.html /opt/ai-editor/workbench.template.html
+COPY render-deployment-index.sh /opt/ai-editor/render-deployment-index.sh
 COPY CHANGELOG.md /usr/share/nginx/html/
 COPY assets /usr/share/nginx/html/assets
 COPY css /usr/share/nginx/html/css

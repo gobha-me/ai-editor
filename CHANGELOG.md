@@ -6,6 +6,39 @@ GitHub Releases page, and the offline Gitea collaboration archive.
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-12-14
+
+Intranet revival. The app root is now the Workbench; the previous editor
+remains as Classic (`classic.html`).
+
+### Added
+
+- Workbench: review the default branch pinned to its commit SHA, one file,
+  one function/class, or one SQL table/view at a time (name lookup or line
+  range, sent with original line numbers).
+- Epic to issues: GitLab epic or pasted requirements to model-proposed issues
+  with weights; create in GitLab after confirmation, or copy/download GitLab
+  Markdown with `/weight` quick actions.
+- Intranet mode (`INTRANET_ONLY=1`, `GITLAB_ORIGIN`, `LLM_ORIGIN`): no CDN
+  fallbacks, no browser-side model downloads, CSP-limited connections.
+- GitLab Pages bundle instructions (`deploy/gitlab-pages/`).
+- Release: multi-arch (amd64, arm64) images on GHCR and Docker Hub, plus a
+  registry-free static-site tarball.
+
+### Fixed
+
+- Audit findings #61-#72: GitLab snapshot error masking, >10k-entry trees,
+  stale epic parent after pasting requirements, token-limited replies shown
+  as complete, 422 issue rejections not retryable, Classic link on a raw
+  checkout, stalled remote plugin blocking startup, query-string endpoints,
+  stream header timeout, `data:` without space, premature stream end, and
+  reading past `[DONE]`.
+- DOMPurify 3.5.1 (high-severity advisories in 3.4.14).
+
+### Removed
+
+- Obsolete agent/contributor instruction files and the retired Gitea CI.
+
 ## [2.94.0] - 2026-09-02
 
 First GitHub-authoritative public release after `v2.93.0`. It includes all

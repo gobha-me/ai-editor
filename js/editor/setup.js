@@ -219,6 +219,12 @@ export async function loadCodeMirror() {
         EventBus.emit('editor:loaded', 'CodeMirror loaded from local vendor');
         return true;
     } catch (e) {
+        if (document.documentElement.dataset.deployment === 'intranet') {
+            const message = 'CodeMirror bundle missing or invalid. Reinstall the complete intranet image.';
+            console.error(message, e);
+            EventBus.emit('editor:error', message);
+            return false;
+        }
         console.warn('Local vendor bundle not available, falling back to CDN:', e.message);
     }
 

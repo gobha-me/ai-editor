@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+    <!-- deployment-policy -->
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>AI Editor</title>
@@ -43,13 +44,13 @@
     <link rel="stylesheet" href="./css/mobile.css">
     <!-- Vendor libs: local bundle first (Docker build), CDN fallback (dev mode) -->
     <script defer src="./vendor/marked.min.js"
-        onerror="this.onerror=null; this.src='https://cdnjs.cloudflare.com/ajax/libs/marked/16.3.0/lib/marked.umd.min.js'">
+        onerror="this.onerror=null; if (document.documentElement.dataset.deployment !== 'intranet') this.src='https://cdnjs.cloudflare.com/ajax/libs/marked/16.3.0/lib/marked.umd.min.js'">
     </script>
     <script defer src="./vendor/purify.min.js"
-        onerror="this.onerror=null; this.src='https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.2.4/purify.min.js'">
+        onerror="this.onerror=null; if (document.documentElement.dataset.deployment !== 'intranet') this.src='https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.2.4/purify.min.js'">
     </script>
     <script defer src="./vendor/jszip.min.js"
-        onerror="this.onerror=null; this.src='https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js'">
+        onerror="this.onerror=null; if (document.documentElement.dataset.deployment !== 'intranet') this.src='https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js'">
     </script>
     <script type="module">
         // Set page title with version from central config

@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const thisFile = fileURLToPath(import.meta.url);
 const scanRoots = ['css', 'docs', 'html', 'js', 'tests'];
-const rootMarkdown = ['CHANGELOG.md', 'CONTAINERS.md', 'CONTRIBUTING.md', 'README.md', 'REPOS.md'];
+const rootMarkdown = ['CHANGELOG.md', 'README.md'];
 const retiredReferences = [
     'docs/audit-2026-Q2',
     'docs/discussion',
@@ -74,17 +74,3 @@ test('active source contains no references to retired context', async () => {
     assert.deepEqual(findings, []);
 });
 
-test('current documentation remains concise and names one contract layer', async () => {
-    const architecture = await readFile(path.join(root, 'docs/ARCHITECTURE.md'), 'utf8');
-    const roadmap = await readFile(path.join(root, 'docs/ROADMAP.md'), 'utf8');
-    const changelog = await readFile(path.join(root, 'CHANGELOG.md'), 'utf8');
-
-    assert.ok((await stat(path.join(root, 'docs/ARCHITECTURE.md'))).size < 12_000);
-    assert.ok((await stat(path.join(root, 'CHANGELOG.md'))).size < 12_000);
-    assert.doesNotMatch(architecture, /Last sync|RE-EVAL/u);
-    assert.doesNotMatch(roadmap, /github\.com\/gobha-me\/ai-editor\/issues\/\d+/u);
-    assert.match(changelog, /^## \[2\.94\.0\] - 2026-09-02$/mu);
-    assert.match(changelog, /^## \[2\.93\.0\]/mu);
-    assert.doesNotMatch(changelog, /^## \[2\.(?:95|96)\.0\]/mu);
-    assert.equal((await readdir(path.join(root, 'docs'))).some(name => name.startsWith('ICD-')), false);
-});

@@ -1,0 +1,13 @@
+# Copy to .gitlab-ci.yml in the internal Pages distribution project.
+# Use an approved internal runner; job does not install dependencies.
+publish-workbench:
+  stage: deploy
+  script:
+    - sh deploy/gitlab-pages/prepare.sh public
+  pages: true
+  artifacts:
+    paths:
+      - public
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+      when: manual

@@ -1,8 +1,22 @@
 name: Publish release image
 
+# Tag pushes publish multi-arch images (GHCR + Docker Hub) and a static-site
+# tarball artifact. Pull requests that touch release inputs run the same build
+# without pushing and without any registry login.
 on:
   push:
     tags: ['v*.*.*']
+  pull_request:
+    paths:
+      - Dockerfile
+      - 20-configure-base-path.sh
+      - render-deployment-index.sh
+      - scripts/build-static-site.sh
+      - vendor/**
+      - .github/workflows/publish-image.yml
+
+permissions:
+  contents: read
 
 concurrency:
   group: publish-${{ github.ref }}
@@ -11,6 +25,7 @@ concurrency:
 jobs:
   gate:
     name: Verify release authority
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -19,10 +34,8 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.value }}
     steps:
-      - name: Check out full source history
+      - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          fetch-depth: 0
 
       - name: Set up Node.js
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
@@ -32,11 +45,8 @@ jobs:
       - name: Validate tag and source version
         run: node scripts/ci/validate.mjs --release-tag "$GITHUB_REF_NAME"
 
-      - name: Require tag commit on main
-        run: |
-          git fetch origin main
-          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
-
+      # The tag may sit on a reviewed PR head (not only main), but the exact
+      # tagged SHA must have passed every required validation check.
       - name: Require successful validation on the exact SHA
         env:
           GH_TOKEN: ${{ github.token }}
@@ -57,46 +67,104 @@ jobs:
         id: version
         run: echo "value=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
 
-  publish:
-    name: Publish GHCR image
-    needs: gate
+  static-site:
+    name: Static site tarball
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      attestations: write
-      contents: read
-      id-token: write
-      packages: write
+    timeout-minutes: 15
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: 22.23.2
+
+      - name: Build static web root
+        run: |
+          set -euo pipefail
+          (cd vendor && npm ci --ignore-scripts)
+          name="ai-editor-site-${GITHUB_REF_NAME//\//-}"
+          sh scripts/build-static-site.sh "out/$name"
+          tar -C out -czf "$name.tar.gz" "$name"
+          sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
+          cat "$name.tar.gz.sha256" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload static site
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v7.0.1
+        with:
+          name: static-site
+          path: ai-editor-site-*.tar.gz*
+          if-no-files-found: error
+
+  image:
+    name: Build and publish image
+    needs: [gate]
+    if: always() && (github.event_name == 'pull_request' || needs.gate.result == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      packages: write
+    env:
+      PUBLISH: ${{ github.event_name == 'push' }}
+      HAS_DOCKERHUB: ${{ github.event_name == 'push' && secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4
 
       - name: Log in to GHCR
+        if: env.PUBLISH == 'true'
         uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
 
+      - name: Log in to Docker Hub
+        if: env.HAS_DOCKERHUB == 'true'
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Note skipped Docker Hub push
+        if: env.PUBLISH == 'true' && env.HAS_DOCKERHUB != 'true'
+        run: echo "::warning::DOCKERHUB_USERNAME/DOCKERHUB_TOKEN not set; publishing to GHCR only."
+
+      - name: Choose image names
+        id: names
+        run: |
+          {
+            echo 'images<<EOF'
+            echo "ghcr.io/${GITHUB_REPOSITORY}"
+            if [ "$HAS_DOCKERHUB" = true ]; then echo "docker.io/gobha/ai-editor"; fi
+            echo 'EOF'
+          } >> "$GITHUB_OUTPUT"
+
       - name: Generate image metadata
         id: metadata
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
         with:
-          images: ghcr.io/${{ github.repository }}
+          images: ${{ steps.names.outputs.images }}
           tags: |
-            type=raw,value=${{ github.ref_name }}
-            type=raw,value=latest
+            type=raw,value=${{ github.ref_name }},enable=${{ github.event_name == 'push' }}
+            type=raw,value=latest,enable=${{ github.event_name == 'push' }}
+            type=raw,value=pr-${{ github.event.pull_request.number }},enable=${{ github.event_name == 'pull_request' }}
 
-      - name: Build and publish image
+      - name: Build (and on tags, publish) amd64 + arm64 image
         id: build
         uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7
         with:
           context: .
-          platforms: linux/amd64
-          push: true
+          platforms: linux/amd64,linux/arm64
+          push: ${{ env.PUBLISH == 'true' }}
           tags: ${{ steps.metadata.outputs.tags }}
           labels: ${{ steps.metadata.outputs.labels }}
           build-args: |
@@ -105,14 +173,14 @@ jobs:
           provenance: mode=max
           sbom: true
 
-      - name: Attest published image
-        uses: actions/attest-build-provenance@8beda2b7ed98355c0e97c0a63bec38ae472e66c4 # v4
-        with:
-          subject-name: ghcr.io/${{ github.repository }}
-          subject-digest: ${{ steps.build.outputs.digest }}
-          push-to-registry: true
-
       - name: Record immutable digest
+        if: env.PUBLISH == 'true'
+        env:
+          TAGS: ${{ steps.metadata.outputs.tags }}
+          DIGEST: ${{ steps.build.outputs.digest }}
         run: |
-          echo "Published ghcr.io/${GITHUB_REPOSITORY}:${GITHUB_REF_NAME}" >> "$GITHUB_STEP_SUMMARY"
-          echo "Digest: \`${{ steps.build.outputs.digest }}\`" >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "Published for ${GITHUB_REF_NAME}:"
+            printf '%s\n' "$TAGS" | sed 's/^/- /'
+            echo "Digest: $DIGEST"
+          } >> "$GITHUB_STEP_SUMMARY"
