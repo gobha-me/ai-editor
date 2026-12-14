@@ -16,3 +16,6 @@ select{display:block;width:100%;padding:.55rem .66rem;border:1px solid var(--str
 fieldset{border:0;padding:0;margin:0;min-width:0}
 #status{margin:0 0 .9rem;padding:.52rem .72rem;border-radius:7px;border:1px solid var(--stroke);overflow-wrap:anywhere}
 .draft-actions{display:flex;flex-wrap:wrap;gap:.5rem;margin:.55rem 0}
+.notice{font-size:.88rem;margin:0 0 .8rem;padding:.65rem .75rem;border:1px solid var(--selected-stroke);background:var(--selected);border-radius:8px}
+.draft-routing{display:grid;grid-template-columns:minmax(0,2fr) minmax(7rem,1fr);gap:.55rem}
+.parent-choice{display:flex;gap:.5rem;align-items:center}.parent-choice input{width:auto}

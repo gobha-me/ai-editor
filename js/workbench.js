@@ -1,4 +1,4 @@
-import {DEMO_REQUIREMENTS, demoWorkbench, openLiveWorkbench, parseDrafts, connectSampleModel, localWorkbench} from './workbench-services.js';
+import {DEMO_REQUIREMENTS, demoWorkbench, openLiveWorkbench, parseDrafts, connectSampleModel, localWorkbench, issueWeight, projectInGroup} from './workbench-services.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, text, className) => {
@@ -105,13 +105,14 @@ function resetState(service, listing) {
     $('snapshot-meta').textContent = active.sha ? active.branch + ' @ ' + active.sha.slice(0,12) : 'Untied to a Git commit';
     $('snapshot-meta').title = active.sha || '';
     $('epic-load').hidden = !active.epic;
+    $('epic-scope').textContent = active.rootGroup ? '· '+active.rootGroup+' · enter epic number' : '';
     $('source-help').textContent = active.demo
         ? 'Review the sample or change which files are included. Demo replies never leave your browser.'
         : 'Only included files and recent review turns go to ' + active.inferenceOrigin + '.';
     $('filter').value = '';
     $('question').value = '';
     $('requirements').value = ['demo','sample'].includes(active.kind) ? DEMO_REQUIREMENTS : '';
-    $('epic-ref').value = ['demo','sample'].includes(active.kind) ? 'relay/planning&12' : '';
+    $('epic-ref').value = ['demo','sample'].includes(active.kind) ? '12' : '';
     $('file-name').textContent = '';
     $('code').textContent = 'Choose a file from the snapshot.';
     $('messages').replaceChildren();
@@ -149,6 +150,24 @@ function draftCard(issue, index, approvedSource) {
     body.value = issue.body + (approvedSource ? '\n\nSource requirements: '+approvedSource : '') +
         '\n\nReview source: '+active.project+(active.sha ? ' @ '+active.sha : ' (local folder; no Git commit)');
     bodyLabel.append(body);
+    const project = el('input');
+    const projectLabel = el('label','Target project');
+    project.placeholder = 'group/project';
+    project.value = active.publish ? active.project : '';
+    projectLabel.append(project);
+    const weight = el('input');
+    const weightLabel = el('label','Weight (whole number)');
+    weight.type = 'number';
+    weight.min = '0'; weight.step = '1'; weight.max = '2147483647';
+    weightLabel.append(weight);
+    const parent = el('input');
+    parent.type = 'checkbox';
+    parent.checked = !!(approvedSource && active.publish);
+    const parentLabel = el('label', 'Link to '+approvedSource,'parent-choice');
+    parentLabel.prepend(parent);
+    parentLabel.hidden = !approvedSource || !active.publish;
+    const routing = el('div',null,'draft-routing');
+    routing.append(projectLabel,weightLabel);
     const button = el('button',active.publish ? 'Create this issue' : active.demo ? 'Demo · publishing disabled' : 'No GitLab connection');
     button.type = 'button';
     button.disabled = !active.publish;
@@ -157,8 +176,13 @@ function draftCard(issue, index, approvedSource) {
     button.addEventListener('click', async () => {
         if (busy || service !== active) return;
         if (!title.value.trim() || !body.value.trim()) { out.textContent = 'Title and body are required.'; return; }
-        const approved = {title:title.value,body:body.value};
-        if (!window.confirm(`Create exactly one issue in ${service.project} at ${service.gitOrigin}?\n\n${approved.title}\n\n${approved.body}`)) return;
+        let approved;
+        try {
+            approved = {title:title.value,body:body.value,
+                project:projectInGroup(project.value,service.rootGroup),
+                weight:issueWeight(weight.value),parentRef:parent.checked ? approvedSource : ''};
+        } catch (error) { out.textContent = error.message; return; }
+        if (!window.confirm(`Create exactly one issue in ${approved.project} at ${service.gitOrigin}?\nWeight: ${approved.weight}\nParent epic: ${approved.parentRef || 'none'}\n\n${approved.title}\n\n${approved.body}`)) return;
         busy = true;
         button.disabled = true;
         $('connect').disabled = true;
@@ -169,17 +193,26 @@ function draftCard(issue, index, approvedSource) {
             link.href = result.url;
             link.rel = 'noopener noreferrer';
             out.replaceChildren(link);
+            if (result.warnings.length) out.append(el('p',result.warnings.join(' ')));
             button.textContent = 'Created';
         } catch (e) {
             // Unknown network outcomes are not safe to retry automatically.
-            out.textContent = (e.message || 'Issue creation was not confirmed.') + ' Check GitLab before submitting again.';
-            button.textContent = 'Submission unconfirmed';
+            if (e.notSubmitted) {
+                out.textContent = e.message;
+                button.disabled = false;
+            } else {
+                out.textContent = (e.message || 'Issue creation was not confirmed.') + ' Check GitLab before submitting again.';
+                button.textContent = 'Submission unconfirmed';
+            }
         } finally { busy = false; $('connect').disabled = false; }
     });
     const download = el('button','Download Markdown');
     download.type = 'button';
     download.onclick = () => {
-        const url = URL.createObjectURL(new Blob(['# '+title.value+'\n\n'+body.value+'\n'], {type:'text/markdown'}));
+        const metadata = [project.value && 'Target project: '+project.value,
+            weight.value !== '' && 'Weight: '+weight.value,
+            parent.checked && 'Parent epic: '+approvedSource].filter(Boolean).join('\n');
+        const url = URL.createObjectURL(new Blob(['# '+title.value+'\n\n'+(metadata ? metadata+'\n\n' : '')+body.value+'\n'], {type:'text/markdown'}));
         const link = el('a');
         link.href = url;
         link.download = 'issue-'+(index+1)+'.md';
@@ -188,7 +221,7 @@ function draftCard(issue, index, approvedSource) {
     };
     const actions = el('div',null,'draft-actions');
     actions.append(download,button);
-    section.append(titleLabel,bodyLabel,actions,out);
+    section.append(routing,parentLabel,titleLabel,bodyLabel,actions,out);
     return section;
 }
 
@@ -250,6 +283,7 @@ $('connect-form').onsubmit = event => {
 };
 if (portable) {
     $('connect').hidden = $('classic-link').hidden = true;
+    $('portable-note').hidden = false;
     document.querySelector('.brand').removeAttribute('href');
 }
 $('review-form').onsubmit = event => {
@@ -272,12 +306,12 @@ $('epic-load').onsubmit = event => {
     const ref = value('epic-ref');
     return submit(event.currentTarget, async () => {
         const epic = await active.epic(ref);
-        epicLabel = ref;
+        epicLabel = epic.ref;
         $('requirements').value = (epic.title+'\n\n'+epic.description).slice(0,12000);
-        setStatus('Loaded '+ref+'. Review the requirements before asking for drafts.');
+        setStatus('Loaded '+epic.ref+'. Review the requirements before asking for drafts.');
     });
 };
-$('requirements').addEventListener('input',() => { epicLabel = ''; });
+
 $('epic-form').onsubmit = event => {
     event.preventDefault();
     const requirements = value('requirements');

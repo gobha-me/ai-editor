@@ -26,4 +26,6 @@ for invalid in '' 'https://llm.intra/v1' 'https://*.intra' 'https://user@llm.int
     fi
 done
 test ! -e "$d/bad"
+INTRANET_ONLY=0 render "$d/relative" ./
+grep -Fq '<base href="./">' "$d/relative"
 echo 'Intranet rendering: standard mode, strict origins and repeatability passed.'

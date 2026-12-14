@@ -3,6 +3,7 @@ import base64
 import functools
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -40,6 +41,8 @@ class Fixture(BaseHTTPRequestHandler):
         requests.append(('GET', self.path))
         if self.headers.get('Private-Token') != 'fake-gitlab-token':
             return self.respond(status=403)
+        if url.path == '/api/v4/groups/engineering/epics/12':
+            return self.respond(dict(id=145,iid=12,title='Feature rollout',description='Enable the fixture.'))
         if url.path.endswith('/projects/engineering%2Freview'):
             return self.respond(dict(id=1, path='review', path_with_namespace='engineering/review',
                                      default_branch='trunk', visibility='private'))
@@ -56,7 +59,7 @@ class Fixture(BaseHTTPRequestHandler):
     def do_POST(self):
         requests.append(('POST', self.path))
         body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-        if self.path in ('/api/graphql', '/api/v4/projects/engineering%2Freview/issues'):
+        if self.path in ('/api/graphql', '/api/v4/projects/engineering%2Fplatform%2Fdelivery/issues'):
             if self.headers.get('Private-Token') != 'fake-gitlab-token':
                 return self.respond(status=403)
             if self.path == '/api/graphql':
@@ -66,7 +69,8 @@ class Fixture(BaseHTTPRequestHandler):
                     title='Feature rollout', workItemType=dict(name='Epic'),
                     features=dict(description=dict(description='Enable the fixture.')))))))
             assert body['title'] == 'Enable the feature' and commit in body['description']
-            return self.respond(dict(iid=77,title=body['title']), status=201)
+            assert body['weight'] == 3 and body['epic_id'] == 145, body
+            return self.respond(dict(iid=77,title=body['title'],weight=body['weight'],epic=dict(id=145)), status=201)
         if self.path != '/v1/chat/completions' or self.headers.get('Authorization') != 'Bearer fake-llm-token':
             return self.respond(status=403)
         assert body['model'] == 'fixture-model' and body['stream'] is False
@@ -103,8 +107,10 @@ llm, llm_origin = start(Fixture)
 subprocess.run(['sh', str(root / 'render-deployment-index.sh'), str(root / 'index.html'), str(site / 'index.html'), '/'],
                env=dict(os.environ, INTRANET_ONLY='1', GITLAB_ORIGIN=git_origin, LLM_ORIGIN=llm_origin), check=True)
 if (root / 'workbench.html').is_file():
+    (site / 'classic.html').write_bytes((site / 'index.html').read_bytes())
     subprocess.run(['sh', str(root / 'render-deployment-index.sh'), str(root / 'workbench.html'), str(site / 'workbench.html'), '/'],
                    env=dict(os.environ, INTRANET_ONLY='1', GITLAB_ORIGIN=git_origin, LLM_ORIGIN=llm_origin), check=True)
+    (site / 'index.html').write_bytes((site / 'workbench.html').read_bytes())
 origins = {app_origin, git_origin, llm_origin}
 unexpected, errors = [], []
 
@@ -125,7 +131,7 @@ try:
         context.route('**/*', no_external)
         page = context.new_page()
         page.on('pageerror', lambda error: errors.append(str(error)))
-        page.goto(app_origin, wait_until='networkidle')
+        page.goto(app_origin+'/classic.html', wait_until='networkidle')
         assert page.locator('html').get_attribute('data-deployment') == 'intranet'
         assert page.locator('[aria-label="Settings"]').count() == 1
         result = page.evaluate("""async ({git, llm, sha}) => {
@@ -171,7 +177,7 @@ try:
         for asset in ('marked.min.js', 'codemirror-bundle.js', 'preact-htm-bundle.js'):
             broken.route(f'**/vendor/{asset}', lambda route: route.fulfill(status=404))
         page = broken.new_page()
-        page.goto(app_origin, wait_until='networkidle')
+        page.goto(app_origin+'/classic.html', wait_until='networkidle')
         result = page.evaluate("""async () => {
             const {loadCodeMirror} = await import('/js/editor/setup.js');
             const {getPreact} = await import('/js/utils/preact-mount.js');
@@ -187,7 +193,9 @@ try:
             ui.route('**/*', no_external)
             page = ui.new_page()
             page.on('pageerror', lambda error: errors.append(str(error)))
-            page.goto(app_origin + '/workbench.html')
+            page.goto(app_origin)
+            expect(page.get_by_role('button',name='Connections')).to_be_visible()
+            expect(page.get_by_role('link',name='Classic editor')).to_have_attribute('href','./classic.html')
             expect(page.get_by_text('Demo · no network')).to_be_visible()
             expect(page.get_by_text('b7c2a9d4aa1d',exact=False)).to_be_visible()
             if os.environ.get('WORKBENCH_SCREENSHOT'):
@@ -213,20 +221,43 @@ try:
             page.get_by_role('button',name='Ask for review').click()
             expect(page.get_by_text('Fixture review response.',exact=False)).to_be_visible()
             page.get_by_role('button',name='Epic to issues').click()
-            page.get_by_label('GitLab epic').fill('engineering&12')
+            page.get_by_label('GitLab epic').fill('engineering/platform&12')
+            before = len(requests)
+            page.get_by_role('button',name='Load epic').click()
+            expect(page.get_by_role('status')).to_contain_text('top-level group engineering')
+            assert len(requests) == before
+            page.get_by_label('GitLab epic').fill('12')
             page.get_by_role('button',name='Load epic').click()
             expect(page.get_by_label('Requirements',exact=True)).to_have_value('Feature rollout\n\nEnable the fixture.')
             page.get_by_role('button',name='Draft issues').click()
             expect(page.get_by_label('Issue 1 title')).to_have_value('Enable the feature')
             publish = page.get_by_role('button',name='Create this issue')
             before = len(requests)
+            publish.click()
+            expect(page.get_by_text('Enter a non-negative whole-number weight',exact=False)).to_be_visible()
+            assert len(requests) == before
+            page.get_by_label('Weight (whole number)').fill('1.5')
+            publish.click()
+            assert len(requests) == before
+            page.get_by_label('Weight (whole number)').fill('3')
+            page.get_by_label('Target project').fill('another-org/project')
+            publish.click()
+            expect(page.get_by_text('Choose a project under engineering',exact=False)).to_be_visible()
+            assert len(requests) == before
+            page.get_by_label('Target project').fill('engineering/platform/delivery')
             page.once('dialog',lambda dlg:dlg.dismiss())
             publish.click()
             assert len(requests) == before
-            page.once('dialog',lambda dlg:dlg.accept())
+            approvals = []
+            def approve(dlg):
+                approvals.append(dlg.message)
+                dlg.accept()
+            page.once('dialog',approve)
             publish.click()
             expect(page.get_by_role('link',name='Open GitLab issue #77')).to_be_visible()
-            assert requests[-1] == ('POST','/api/v4/projects/engineering%2Freview/issues')
+            assert 'Weight: 3' in approvals[0] and 'Parent epic: engineering&12' in approvals[0]
+            assert requests[-2:] == [('GET','/api/v4/groups/engineering/epics/12'),
+                                      ('POST','/api/v4/projects/engineering%2Fplatform%2Fdelivery/issues')], requests
             assert len([r for r in requests if r[1].endswith('/issues')]) == 1
             # Live model with no GitLab account: verify transport and no GitLab requests.
             before = len(requests)
@@ -286,6 +317,30 @@ try:
             page.set_viewport_size(dict(width=390,height=844))
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
             assert not unexpected and not errors, (unexpected, errors)
+        # Run the Pages publish prep, then visit a nested project URL.
+        if (root / 'deploy/gitlab-pages/prepare.sh').is_file():
+            with tempfile.TemporaryDirectory(dir=site,prefix='pages-project-') as tmp:
+                pages_root = Path(tmp)
+                for folder in ('assets','css','docs','html','js','plugins','swaggers','vendor'):
+                    shutil.copytree(site/folder,pages_root/folder)
+                shutil.copyfile(root/'index.html',pages_root/'classic.html')
+                shutil.copyfile(root/'workbench.html',pages_root/'workbench.html')
+                subprocess.run(['sh',str(root/'deploy/gitlab-pages/prepare.sh'),str(pages_root)],
+                               env=dict(os.environ,GITLAB_ORIGIN=git_origin,LLM_ORIGIN=llm_origin),check=True)
+                pages = browser.new_context(service_workers='block')
+                pages.route('**/*',no_external)
+                ppage = pages.new_page()
+                ppage.on('pageerror', lambda error: errors.append(str(error)))
+                ppage.goto(app_origin+'/'+pages_root.name+'/')
+                expect(ppage.get_by_role('heading',name='Review the default branch')).to_be_visible()
+                expect(ppage.get_by_role('button',name='Connections')).to_be_visible()
+                assert ppage.locator('html').get_attribute('data-deployment') == 'intranet'
+                ppage.get_by_role('link',name='Classic editor').click()
+                expect(ppage.locator('[aria-label="Settings"]')).to_be_visible()
+                assert ppage.url.endswith('/'+pages_root.name+'/classic.html')
+                assert ppage.evaluate("!!window.marked && !!window.DOMPurify && !!window.JSZip")
+                assert not unexpected and not errors,(unexpected,errors)
+                pages.close()
         browser.close()
     print('Intranet browser smoke: local vendors, GitLab read at pinned SHA, LLM transport, public CSP block passed.')
 finally:

@@ -19,7 +19,7 @@ docker run --rm -p 8080:8000 \
 
 Both service values are origins (scheme, hostname, optional port). Set the
 full OpenAI-compatible base URL, such as `https://llm.intra.example/v1`, in
-Settings; do not include `/v1` in `LLM_ORIGIN`. Use HTTPS with your internal
+Workbench Connections (or Settings in Classic); do not include `/v1` in `LLM_ORIGIN`. Use HTTPS with your internal
 CA and configure the two services to allow the editor origin via CORS, or use
 approved same-origin routing. Start with a clean browser profile, GitLab
 read-only credentials and a dedicated model credential. No credentials belong
@@ -36,16 +36,16 @@ GitLab permissions, and it does not prohibit top-level navigation.
 
 ## Open the Workbench
 
-Open `/workbench.html` directly or choose **Workbench** in the classic editor.
-The demo uses built-in sample source and scripted answers without network calls.
-For real use, choose **Connections** and pin the default branch. Mark up to four
-files as context and ask for a second opinion, or switch to **Epic to issues**.
-The GitLab epic field accepts a group-scoped reference such as `team/platform&42`.
-If the instance does not expose the GitLab Work Item GraphQL API or the epic is
-inaccessible, paste its requirements. Issue drafts are editable. **Create this
-issue** confirms and submits just that issue; the epic reference appears in the
-issue body, not as a GitLab parent-child link. Read-only tokens cannot publish.
-Use the classic editor for existing editing and general Git workflows.
+The app root opens Workbench. Choose **Classic editor** or open `classic.html`
+for existing editing and general Git workflows; `WORKBENCH_FIRST=0` restores
+the old landing page. Use **Connections** for URLs, model ID and credentials.
+For a real inference-only test choose **Sample project (model test)**.
+
+**Epic to issues** resolves epic numbers at the review project's top-level
+group. Set a target project under that group and an explicit whole-number
+weight before confirming an issue. The confirmed create request includes the
+weight and, when selected, the loaded parent epic. Read-only tokens cannot
+publish. See [Workbench workflows](workbench.md).
 
 ## Acceptance
 

@@ -7,13 +7,20 @@ The workbench is a static browser app. It does not execute repository code or ru
 - **Standalone offline preview:** open `AI-Editor-Offline-Preview.html` directly in Chromium or Edge. No HTTP server or account is needed. Try “What happens if we have zero attempts?” in Review, then open Epic to issues and draft and download the sample issue. Responses are scripted; publishing and network access are disabled by design.
 - **Model-only check:** serve the static app from your approved HTTPS web origin. Open **Connections → Sample project (model test)** and enter your OpenAI-compatible base URL (including its version path, often `/v1`) and model ID. Enter a test key directly in the app when needed, not in chat or a PR. This sends built-in sample data, not a private repository. A successful request here tests inference, not GitLab.
 - **Local source folder:** select a directory from the browser, then mark the individual files to send to your configured model. A local folder is not a pinned GitLab commit. The app does not open a shell, run the source, or write to the directory.
-- **GitLab default branch:** connect the GitLab project and model, then choose source files. Reads use the pinned commit; reconnect to review a newer commit. Paste requirements or enter a group epic like `group/platform&42`. Edit and export the Markdown or confirm each GitLab issue individually. The resulting issue references the epic if loaded, but does not become a GitLab child work item automatically.
+- **GitLab default branch:** connect the review project and model, then choose source files. Reads use the pinned commit; reconnect to review a newer commit. The epic group is the first segment of the review project path: a review of `org/platform/service` loads epic `42` from `org`, not `org/platform`. Paste requirements if there is no epic to load. Choose the issue’s project within that same top-level group and enter a whole-number weight on each draft. No scale or units are assumed. Review the title, body, weight, destination and optional loaded parent before confirming. GitLab receives the weight and parent in the issue-create request. If the parent cannot be resolved, no issue is submitted. Check any returned verification warning in GitLab rather than retrying the issue.
+
 
 ## Intranet deployment
+
+Workbench opens by default in the container. Use **Classic editor** in the header or bookmark `classic.html`. Set `WORKBENCH_FIRST=0` in the container to restore the old landing page.
 
 Use the intranet runtime profile in [INTRANET.md](INTRANET.md), or configure the prebuilt static web root equivalently. The browser needs access to the static origin and the configured GitLab and inference origins only. Trust the internal TLS certificates; both APIs must accept browser requests from the app origin. Allow only the headers they need: GitLab `PRIVATE-TOKEN` and JSON; inference `Authorization` when a key is set and JSON. No public reverse proxy is needed or provided. If off-origin requests are not allowed in your environment, have your intranet administrator set up an approved route; do not weaken the browser or pass the tokens to a public proxy.
 
 Do not point a work instance at an external model without approval. No files are sent merely by opening the app or selecting a folder. Marked excerpts, the prompt, and recent review turns go to the selected model endpoint. Tokens, drafts and review conversation are tab-memory only. Save drafts before closing or switching sources. The offline preview cannot be used to test a live provider.
+
+## GitLab Pages
+
+The optional prebuilt distribution ZIP contains `.gitlab-ci.yml` and `public/`. See [the Pages guide](../deploy/gitlab-pages/README.md). GitLab Pages serves the browser app; it does not proxy either API.
 
 ## Maintainer checks
 

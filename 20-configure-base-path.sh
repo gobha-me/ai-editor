@@ -16,6 +16,12 @@ else
     REDIRECT_BLOCK="location = ${BASE_PATH} { return 301 ${BASE_PATH}/; }"
 fi
 
+case "${WORKBENCH_FIRST:-1}" in
+    1) LANDING="workbench.html index.html" ;;
+    0) LANDING="index.html workbench.html" ;;
+    *) echo 'WORKBENCH_FIRST must be 0 or 1.' >&2; exit 2 ;;
+esac
+
 echo "[base-path] BASE_PATH=${BASE_PATH}"
 echo "[base-path] BASE_HREF=${BASE_HREF}"
 
@@ -24,6 +30,8 @@ sh /opt/ai-editor/render-deployment-index.sh \
     /opt/ai-editor/index.template.html /usr/share/nginx/html/index.html "$BASE_HREF"
 sh /opt/ai-editor/render-deployment-index.sh \
     /opt/ai-editor/workbench.template.html /usr/share/nginx/html/workbench.html "$BASE_HREF"
+
+cp /usr/share/nginx/html/index.html /usr/share/nginx/html/classic.html
 
 # ── 1. Generate nginx config ──
 cat > /etc/nginx/conf.d/default.conf <<ENDOFCONF
@@ -53,7 +61,7 @@ server {
 
     location ${LOCATION_PATH} {
         alias /usr/share/nginx/html/;
-        index index.html;
+        index ${LANDING};
 
         # 1.22.0 — Static assets must NOT fall through to /index.html.
         # The SPA fallback below (\`try_files\` last token) sends every

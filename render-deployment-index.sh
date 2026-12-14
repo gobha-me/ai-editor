@@ -29,7 +29,7 @@ case "${INTRANET_ONLY:-0}" in
         ;;
     *) echo 'INTRANET_ONLY must be 0 or 1.' >&2; exit 2 ;;
 esac
-case "$base" in /*/) ;; /) ;; *) echo 'Invalid base path.' >&2; exit 2 ;; esac
+case "$base" in ./) ;; /*/) ;; /) ;; *) echo 'Invalid base path.' >&2; exit 2 ;; esac
 case "$base" in *[!a-zA-Z0-9/_.-]*) echo 'Invalid base path.' >&2; exit 2 ;; esac
 
 # Only touch the two template markers. Write a separate file so restart is idempotent.

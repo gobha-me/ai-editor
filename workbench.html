@@ -17,7 +17,7 @@
         <button id="epic-tab" aria-pressed="false" aria-controls="epic">Epic to issues</button>
     </nav>
     <div class="top-actions">
-        <a href="./index.html" id="classic-link">Classic editor</a>
+        <a href="./classic.html" id="classic-link">Classic editor</a>
         <button id="connect" class="outline">Connections</button>
     </div>
 </header>
@@ -29,6 +29,7 @@
             <strong id="project-name"></strong><code id="snapshot-meta"></code>
         </div>
     </header>
+    <p id="portable-note" class="notice" hidden><strong>Offline preview</strong> · Scripted sample, no network. Endpoint and model settings are under <strong>Connections</strong> in the hosted Workbench.</p>
     <p id="status" role="status" aria-live="polite">Demo data stays in this browser.</p>
     <div class="columns">
         <aside class="pane files" aria-labelledby="files-heading">
@@ -56,10 +57,10 @@
         </section>
         <section id="epic" class="pane task" aria-labelledby="epic-title" hidden>
             <p class="eyebrow">03 / PLAN</p><h2 id="epic-title">Issue drafts</h2>
-            <p class="muted">Load a GitLab epic or paste requirements. Compare against the marked files before deciding what to create.</p>
+            <p class="muted">Load a top-level group epic or paste requirements. Review each draft’s target project and weight before creating it.</p>
             <form id="epic-load">
-                <label for="epic-ref">GitLab epic <span class="muted">group/path&amp;42</span></label>
-                <div class="input-row"><input id="epic-ref" maxlength="240" autocomplete="off" placeholder="team/platform&amp;42" required><button>Load epic</button></div>
+                <label for="epic-ref">GitLab epic <span class="muted" id="epic-scope"></span></label>
+                <div class="input-row"><input id="epic-ref" maxlength="240" autocomplete="off" placeholder="42" required><button>Load epic</button></div>
             </form>
             <form id="epic-form">
                 <label for="requirements">Requirements</label>
