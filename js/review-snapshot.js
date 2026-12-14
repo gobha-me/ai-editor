@@ -7,11 +7,11 @@ import GitLab from './git-providers/gitlab.js';
 
 export async function openGitLabDefaultBranchSnapshot(connection, owner, repo) {
     // A settings change elsewhere in the app must not redirect this review.
-    const auth = Object.freeze({
+    const auth = {
         id: connection.id,
         url: connection.url,
         token: connection.token,
-    });
+    };
     if (!auth.url) throw new Error('An explicit GitLab instance URL is required for review.');
     const project = await GitLab.getRepo(auth, owner, repo);
     if (!project.defaultBranch) throw new Error('This project does not have a default branch.');

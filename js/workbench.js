@@ -394,11 +394,18 @@ $('review-form').onsubmit = event => {
         setStatus('Review returned. No changes were made in GitLab.');
     });
 };
+$('epic-ref').addEventListener('input', () => {
+    if (!value('epic-ref')) {
+        epicLabel = '';
+        setStatus('Epic detached. The requirements text is ready to edit.');
+    }
+});
 $('epic-load').onsubmit = event => {
     event.preventDefault();
     const ref = value('epic-ref');
     return submit(event.currentTarget, async () => {
         const epic = await active.epic(ref);
+        if (value('epic-ref') !== ref) return;
         epicLabel = epic.ref;
         $('requirements').value = (epic.title+'\n\n'+epic.description).slice(0,12000);
         setStatus('Loaded '+epic.ref+'. Review the requirements before asking for drafts.');

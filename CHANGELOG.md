@@ -25,6 +25,16 @@ remains as Classic (`classic.html`).
 - Release: multi-arch (amd64, arm64) images on GHCR and Docker Hub, plus a
   registry-free static-site tarball.
 
+### Fixed
+
+- Audit findings #61-#72: GitLab snapshot error masking, >10k-entry trees,
+  stale epic parent after pasting requirements, token-limited replies shown
+  as complete, 422 issue rejections not retryable, Classic link on a raw
+  checkout, stalled remote plugin blocking startup, query-string endpoints,
+  stream header timeout, `data:` without space, premature stream end, and
+  reading past `[DONE]`.
+- DOMPurify 3.5.1 (high-severity advisories in 3.4.14).
+
 ### Removed
 
 - Obsolete agent/contributor instruction files and the retired Gitea CI.

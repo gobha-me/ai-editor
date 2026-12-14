@@ -345,12 +345,6 @@ const gitlabProvider = {
             // If we got fewer than perPage, we're done
             if (items.length < perPage) break;
             page++;
-
-            // Safety valve — cap at 10K items
-            if (allItems.length >= 10000) {
-                console.warn('[GitLab] Tree exceeds 10K items, stopping pagination');
-                break;
-            }
         }
 
         let tree = allItems.map(item => ({

@@ -398,6 +398,9 @@ export const LLM = {
         // (chat handlers always pass stream:true), but keep abort semantics
         // correct so non-streaming consumers don't hang indefinitely.
         const idleMs = State.settings.llmIdleTimeout || 90000;
+        let streamHeaderTimer = null;
+        let streamDeadline = 0;
+        let streamHeaderTimedOut = false;
         let nonStreamTimer = null;
         let nonStreamTimedOut = false;
         if (!stream) {
@@ -453,8 +456,17 @@ export const LLM = {
             );
             limiter.markSent();
 
+            const [base, suffix = ''] = State.settings.llmEndpoint.split(/([?#].*)/, 2);
+            if (stream) {
+                const controller = this.abortController;
+                streamDeadline = performance.now() + idleMs * 3;
+                streamHeaderTimer = setTimeout(() => {
+                    streamHeaderTimedOut = true;
+                    controller.abort();
+                }, idleMs * 3);
+            }
             const response = await fetch(
-                `${State.settings.llmEndpoint.replace(/\/$/, '')}/chat/completions`,
+                `${base.replace(/\/$/, '')}/chat/completions${suffix}`,
                 {
                     method: 'POST',
                     headers: {
@@ -478,7 +490,10 @@ export const LLM = {
 
             let result;
             if (stream) {
-                result = await this._handleStream(response, onToken, !!tools);
+                clearTimeout(streamHeaderTimer);
+                const initialIdleMs = Math.max(0, streamDeadline - performance.now());
+                result = await this._handleStream(response, onToken, !!tools, initialIdleMs);
+                if (result.finishReason === 'incomplete') throw new Error('The LLM stream ended before completion.');
             } else {
                 let data;
                 try {
@@ -523,6 +538,9 @@ export const LLM = {
 
         } catch (err) {
             LLMDebug.logError(err);
+            if (streamHeaderTimedOut) {
+                throw new Error('Timed out waiting for the LLM response.');
+            }
             // Translate the non-stream wall-clock abort into a friendly message
             // so consumers see the same shape they got from streaming idle-timeouts.
             if (nonStreamTimedOut && err?.name === 'AbortError') {
@@ -530,6 +548,7 @@ export const LLM = {
             }
             throw err;
         } finally {
+            clearTimeout(streamHeaderTimer);
             if (nonStreamTimer !== null) clearTimeout(nonStreamTimer);
             State.isGenerating = false;
             this.abortController = null;
@@ -634,7 +653,7 @@ export const LLM = {
      * @param {boolean} [hasTools=false]
      * @returns {Promise<LLMChatResult>}
      */
-    async _handleStream(response, onToken, hasTools = false) {
+    async _handleStream(response, onToken, hasTools = false, initialIdleMs) {
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
         let content = '';
@@ -647,6 +666,7 @@ export const LLM = {
         let thinkEndTag = '</think>';  // set dynamically when opening tag found
         let hasToolCallsInResponse = false;
         let streamError = null;
+        let receivedDone = false;
 
         // Reasoning capture (1.3.1): accumulate <think>/<thinking> content
         // into a separate field rather than discarding it. The split-across-
@@ -682,7 +702,7 @@ export const LLM = {
         // This gives the LLM time to produce its first token for complex reasoning,
         // large context, or slow providers. After the first chunk arrives, we reset
         // to the normal timeout — gaps between chunks indicate a truly stalled connection.
-        armIdle(idleMs * 3);
+        armIdle(initialIdleMs ?? idleMs * 3);
 
         try {
             while (true) {
@@ -706,11 +726,12 @@ export const LLM = {
                 buffer = lines.pop() || '';
 
                 for (const line of lines) {
-                    if (!line.startsWith('data: ')) continue;
-                    const data = line.slice(6).trim();
+                    if (!line.startsWith('data:')) continue;
+                    const data = line.slice(5).trim();
                     if (data === '[DONE]') {
                         LLMDebug.logChunk('[DONE]', null);
-                        continue;
+                        receivedDone = true;
+                        break;
                     }
 
                     let parsed;
@@ -847,15 +868,18 @@ export const LLM = {
                         }
                     }
                 }
-                if (streamError) break;
+                if (receivedDone || streamError) break;
             }
         } finally {
             clearIdle();
+            if (receivedDone) reader.cancel?.().catch(() => {});
         }
 
         if (streamError) {
             throw streamError;
         }
+
+        if (!receivedDone && !finishReason) finishReason = 'incomplete';
 
         // If the stream ended mid-think (model cut off without closing tag),
         // flush whatever's in thinkBuffer as reasoning so it isn't lost.

@@ -126,7 +126,9 @@ function modelConnection(cfg, reference) {
             });
             if (!resp.ok) throw new Error(`Model request failed (HTTP ${resp.status}). Check the endpoint, model, and key.`);
             const data = await resp.json();
-            const reply = data?.choices?.[0]?.message?.content;
+            const choice = data?.choices?.[0];
+            if (choice?.finish_reason === 'length') throw new Error('Model reply is incomplete because it reached the token limit.');
+            const reply = choice?.message?.content;
             if (typeof reply !== 'string' || !reply.trim()) throw new Error('Model returned no text.');
             return reply;
         }
@@ -209,6 +211,11 @@ export async function openLiveWorkbench(cfg) {
                 method:'POST', redirect:'error', credentials:'omit', headers:tokenHeaders,
                 signal:AbortSignal.timeout(30000), body:JSON.stringify(payload)
             });
+            if (resp.status === 422) {
+                const details = await resp.json().catch(() => null);
+                const message = typeof details?.message === 'string' ? details.message : JSON.stringify(details?.message);
+                throw Object.assign(new Error('GitLab rejected the issue details (HTTP 422).'+(message ? ' '+message : '')), {notSubmitted:true});
+            }
             if (!resp.ok) throw new Error('GitLab issue request returned HTTP '+resp.status+'.');
             const result = await resp.json();
             if (!Number.isSafeInteger(result.iid) || result.iid < 1) throw new Error('GitLab returned no issue number.');
