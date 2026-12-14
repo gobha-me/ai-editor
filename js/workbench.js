@@ -1,4 +1,4 @@
-import {DEMO_REQUIREMENTS, demoWorkbench, openLiveWorkbench, parseDrafts} from './workbench-services.js';
+import {DEMO_REQUIREMENTS, demoWorkbench, openLiveWorkbench, parseDrafts, connectSampleModel, localWorkbench} from './workbench-services.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, text, className) => {
@@ -9,10 +9,12 @@ const el = (tag, text, className) => {
 };
 const value = id => $(id).value.trim();
 const MAX_INCLUDED = 4;
+const portable = document.documentElement.hasAttribute('data-portable');
 const MAX_SOURCE = 16000;
 let active = demoWorkbench;
 let files = [], selected = null, selectedContent = '', fileRequest = 0, busy = false;
-let conversation = [], epicLabel = '';
+let conversation = [], epicLabel = '', contextVersion = 0;
+function resetHistory() { conversation = []; ++contextVersion; }
 const context = new Map();
 const setStatus = message => { $('status').textContent = message; };
 
@@ -59,7 +61,7 @@ function drawContext() {
         const button = el('button', path+' ×');
         button.type = 'button';
         button.setAttribute('aria-label','Remove '+path+' from model context');
-        button.addEventListener('click', () => { context.delete(path); conversation = []; drawContext(); });
+        button.addEventListener('click', () => { context.delete(path); resetHistory(); drawContext(); });
         li.append(button);
         return li;
     }));
@@ -93,16 +95,23 @@ function resetState(service, listing) {
     ++fileRequest;
     active = service;
     files = listing.filter(f => f.type === 'file' && typeof f.path === 'string');
-    selected = null; selectedContent = ''; conversation = []; epicLabel = '';
+    selected = null; selectedContent = ''; resetHistory(); epicLabel = '';
     context.clear();
     $('project-name').textContent = active.project;
-    $('workspace-kind').textContent = active.demo ? 'Demo · no network' : 'Pinned · read-only source';
-    $('snapshot-meta').textContent = active.branch + ' @ ' + active.sha.slice(0,12);
-    $('snapshot-meta').title = active.sha;
+    $('workspace-kind').textContent = {
+        demo:'Demo · no network', sample:'Sample · live model', local:'Local folder · live model',
+        gitlab:'Pinned · read-only source'
+    }[active.kind];
+    $('snapshot-meta').textContent = active.sha ? active.branch + ' @ ' + active.sha.slice(0,12) : 'Untied to a Git commit';
+    $('snapshot-meta').title = active.sha || '';
+    $('epic-load').hidden = !active.epic;
+    $('source-help').textContent = active.demo
+        ? 'Review the sample or change which files are included. Demo replies never leave your browser.'
+        : 'Only included files and recent review turns go to ' + active.inferenceOrigin + '.';
     $('filter').value = '';
     $('question').value = '';
-    $('requirements').value = active.demo ? DEMO_REQUIREMENTS : '';
-    $('epic-ref').value = active.demo ? 'relay/planning&12' : '';
+    $('requirements').value = ['demo','sample'].includes(active.kind) ? DEMO_REQUIREMENTS : '';
+    $('epic-ref').value = ['demo','sample'].includes(active.kind) ? 'relay/planning&12' : '';
     $('file-name').textContent = '';
     $('code').textContent = 'Choose a file from the snapshot.';
     $('messages').replaceChildren();
@@ -138,11 +147,11 @@ function draftCard(issue, index, approvedSource) {
     const body = el('textarea');
     const bodyLabel = el('label','Issue '+(index+1)+' body');
     body.value = issue.body + (approvedSource ? '\n\nSource requirements: '+approvedSource : '') +
-        '\n\nReview snapshot: '+active.project+' @ '+active.sha;
+        '\n\nReview source: '+active.project+(active.sha ? ' @ '+active.sha : ' (local folder; no Git commit)');
     bodyLabel.append(body);
-    const button = el('button',active.demo ? 'Demo · publishing disabled' : 'Create this issue');
+    const button = el('button',active.publish ? 'Create this issue' : active.demo ? 'Demo · publishing disabled' : 'No GitLab connection');
     button.type = 'button';
-    button.disabled = active.demo;
+    button.disabled = !active.publish;
     const out = el('output');
     const service = active;
     button.addEventListener('click', async () => {
@@ -167,7 +176,19 @@ function draftCard(issue, index, approvedSource) {
             button.textContent = 'Submission unconfirmed';
         } finally { busy = false; $('connect').disabled = false; }
     });
-    section.append(titleLabel,bodyLabel,button,out);
+    const download = el('button','Download Markdown');
+    download.type = 'button';
+    download.onclick = () => {
+        const url = URL.createObjectURL(new Blob(['# '+title.value+'\n\n'+body.value+'\n'], {type:'text/markdown'}));
+        const link = el('a');
+        link.href = url;
+        link.download = 'issue-'+(index+1)+'.md';
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url),30000);
+    };
+    const actions = el('div',null,'draft-actions');
+    actions.append(download,button);
+    section.append(titleLabel,bodyLabel,actions,out);
     return section;
 }
 
@@ -176,36 +197,73 @@ $('epic-tab').onclick = () => show('epic');
 $('filter').oninput = drawFiles;
 $('include-file').onclick = () => {
     if (!selected || !selectedContent) return;
-    if (context.has(selected)) { context.delete(selected); conversation = []; }
+    if (context.has(selected)) { context.delete(selected); resetHistory(); }
     else if (context.size >= MAX_INCLUDED) { setStatus('Include up to '+MAX_INCLUDED+' files per request.'); return; }
-    else context.set(selected,selectedContent);
+    else { context.set(selected,selectedContent); resetHistory(); }
     drawContext();
 };
-$('connect').onclick = () => { $('connect-error').textContent = ''; $('connections').showModal(); };
-$('cancel-connect').onclick = () => { $('git-token').value = $('llm-key').value = ''; $('connections').close(); };
-$('connections').addEventListener('close',() => { $('git-token').value = $('llm-key').value = ''; });
+function updateSource() {
+    const source = value('workspace-source');
+    $('git-fields').hidden = $('git-fields').disabled = source !== 'gitlab';
+    $('local-field').hidden = source !== 'local';
+    $('local-picker').required = source === 'local';
+    $('sample-note').hidden = source !== 'sample';
+    $('connect-submit').textContent = {gitlab:'Pin default branch',sample:'Use sample with model',local:'Open folder'}[source];
+}
+$('workspace-source').onchange = updateSource;
+$('connect').onclick = () => { $('connect-error').textContent = ''; updateSource(); $('connections').showModal(); };
+$('cancel-connect').onclick = () => $('connections').close();
+$('connections').addEventListener('close',() => {
+    $('git-token').value = $('llm-key').value = $('local-picker').value = '';
+});
+async function openWorkspace(next) {
+    resetState(next,await next.listFiles());
+    if (['demo','sample'].includes(next.kind)) {
+        await read('src/retry.js');
+        context.set('src/retry.js',selectedContent);
+        const test = await next.readFile('tests/retry.test.js');
+        context.set('tests/retry.test.js',test.content);
+        drawContext();
+    }
+}
+$('reset-demo').onclick = async () => {
+    if (busy) return;
+    await openWorkspace(demoWorkbench);
+    $('connections').close();
+};
 $('connect-form').onsubmit = event => {
     event.preventDefault();
     $('connect-error').textContent = '';
     return submit(event.currentTarget,async () => {
+        const source = value('workspace-source');
+        const cfg = {llm:value('llm-url'), model:value('llm-model'), llmKey:value('llm-key')};
         try {
-            const next = await openLiveWorkbench({git:value('git-url'), project:value('git-project'),
-                gitToken:value('git-token'), llm:value('llm-url'), model:value('llm-model'), llmKey:value('llm-key')});
-            resetState(next,await next.listFiles());
+            let next;
+            if (source === 'sample') next = connectSampleModel(cfg);
+            else if (source === 'local') next = localWorkbench([...$('local-picker').files],cfg);
+            else next = await openLiveWorkbench({...cfg, git:value('git-url'), project:value('git-project'),
+                gitToken:value('git-token')});
+            await openWorkspace(next);
             $('connections').close();
         } catch (e) { $('connect-error').textContent = e.message; }
     });
 };
+if (portable) {
+    $('connect').hidden = $('classic-link').hidden = true;
+    document.querySelector('.brand').removeAttribute('href');
+}
 $('review-form').onsubmit = event => {
     event.preventDefault();
     const question = value('question');
     if (!question || !context.size) { setStatus('Enter a question and include a source file first.'); return; }
     return submit(event.currentTarget, async () => {
+        const version = contextVersion;
+        setStatus(active.demo ? 'Reading the demo answer…' : 'Waiting for '+active.inferenceOrigin+'…');
         const answer = await active.ask('review',question,payload(),conversation);
         message('messages','You',question);
         message('messages',active.demo ? 'Demo reviewer' : 'Reviewer',answer);
-        conversation = [...conversation,{role:'user',content:question},{role:'assistant',content:answer.slice(0,8000)}].slice(-6);
-        $('question').value = '';
+        if (version === contextVersion) conversation = [...conversation,{role:'user',content:question},{role:'assistant',content:answer.slice(0,8000)}].slice(-6);
+        if (value('question') === question) $('question').value = '';
         setStatus('Review returned. No changes were made in GitLab.');
     });
 };
@@ -226,6 +284,7 @@ $('epic-form').onsubmit = event => {
     const approvedSource = epicLabel;
     if (!requirements || !context.size) { setStatus('Enter requirements and include at least one source file.'); return; }
     return submit(event.currentTarget, async () => {
+        setStatus(active.demo ? 'Preparing a demo draft…' : 'Waiting for '+active.inferenceOrigin+'…');
         const result = parseDrafts(await active.ask('epic',requirements,payload()));
         $('assessment').replaceChildren();
         message('assessment','Assessment',result.assessment);
@@ -234,10 +293,5 @@ $('epic-form').onsubmit = event => {
     });
 };
 try {
-    resetState(active,await active.listFiles());
-    await read('src/retry.js');
-    context.set('src/retry.js',selectedContent);
-    const test = await active.readFile('tests/retry.test.js');
-    context.set('tests/retry.test.js',test.content);
-    drawContext();
+    await openWorkspace(active);
 } catch (error) { setStatus(error.message); }

@@ -17,7 +17,7 @@
         <button id="epic-tab" aria-pressed="false" aria-controls="epic">Epic to issues</button>
     </nav>
     <div class="top-actions">
-        <a href="./index.html">Classic editor</a>
+        <a href="./index.html" id="classic-link">Classic editor</a>
         <button id="connect" class="outline">Connections</button>
     </div>
 </header>
@@ -29,6 +29,7 @@
             <strong id="project-name"></strong><code id="snapshot-meta"></code>
         </div>
     </header>
+    <p id="status" role="status" aria-live="polite">Demo data stays in this browser.</p>
     <div class="columns">
         <aside class="pane files" aria-labelledby="files-heading">
             <p class="eyebrow">01 / SNAPSHOT</p><h2 id="files-heading">Files</h2>
@@ -69,19 +70,29 @@
             <div id="drafts"></div>
         </section>
     </div>
-    <p id="status" role="status" aria-live="polite">Demo data stays in this browser.</p>
+
 </main>
 <dialog id="connections" aria-labelledby="connections-title">
     <form id="connect-form">
-        <header><p class="eyebrow">WORKSPACE SETUP</p><h2 id="connections-title">Connections</h2><p class="muted">Tokens stay in this tab’s memory. Source you mark is sent only to the configured model endpoint.</p></header>
+        <header><p class="eyebrow">WORKSPACE SETUP</p><h2 id="connections-title">Connections</h2><p class="muted">Tokens stay in this tab’s memory. Source you mark goes to the model endpoint shown in the workbench.</p></header>
+        <label for="workspace-source">Source</label>
+        <select id="workspace-source">
+            <option value="gitlab">GitLab default branch</option>
+            <option value="sample">Sample project (model test)</option>
+            <option value="local">Local source folder</option>
+        </select>
+        <fieldset id="git-fields">
         <label>GitLab URL<input id="git-url" type="url" required placeholder="https://gitlab.example.internal" spellcheck="false"></label>
         <label>Project path<input id="git-project" required placeholder="group/project" autocomplete="off"></label>
         <label>GitLab token<input id="git-token" required type="password" autocomplete="off"></label>
+        </fieldset>
+        <label id="local-field" hidden>Source folder<input id="local-picker" type="file" webkitdirectory multiple></label>
+        <p class="muted" id="sample-note" hidden>Use the built-in sample with a real model. No GitLab credentials or writes.</p>
         <label>OpenAI-compatible base URL<input id="llm-url" type="url" required placeholder="https://llm.example.internal/v1" spellcheck="false"></label>
         <label>Model<input id="llm-model" required autocomplete="off" placeholder="model ID"></label>
         <label>Model API key <span class="muted">optional if the server allows</span><input id="llm-key" type="password" autocomplete="off"></label>
         <p id="connect-error" role="alert"></p>
-        <div class="action-row"><button id="cancel-connect" type="button">Cancel</button><button class="primary">Pin default branch</button></div>
+        <div class="action-row"><button id="reset-demo" type="button">Return to demo</button><button id="cancel-connect" type="button">Cancel</button><button id="connect-submit" class="primary">Pin default branch</button></div>
     </form>
 </dialog>
 </body>

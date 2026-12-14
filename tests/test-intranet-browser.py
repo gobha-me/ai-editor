@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import threading
 from http.server import SimpleHTTPRequestHandler, BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, parse_qs
@@ -69,7 +70,13 @@ class Fixture(BaseHTTPRequestHandler):
         if self.path != '/v1/chat/completions' or self.headers.get('Authorization') != 'Bearer fake-llm-token':
             return self.respond(status=403)
         assert body['model'] == 'fixture-model' and body['stream'] is False
-        assert 'export const enabled = false;' in body['messages'][-1]['content']
+        raw = body['messages'][-1]['content']
+        payload = {'files':[{'content':raw}]} if raw.startswith('Review fixture: ') else json.loads(raw)
+        assert payload['files']
+        sources = '\n'.join(f['content'] for f in payload['files'])
+        assert any(item in sources for item in ('export const enabled = false;', 'export async function retry', 'LOCAL_FIXTURE'))
+        assert 'PRIVATE_NOT_SELECTED' not in sources
+        assert 'Private-Token' not in self.headers
         reply = 'Fixture review response.'
         if 'Draft GitLab issues' in body['messages'][0]['content']:
             reply = json.dumps(dict(assessment='Fixture code disables the feature.',
@@ -221,6 +228,61 @@ try:
             expect(page.get_by_role('link',name='Open GitLab issue #77')).to_be_visible()
             assert requests[-1] == ('POST','/api/v4/projects/engineering%2Freview/issues')
             assert len([r for r in requests if r[1].endswith('/issues')]) == 1
+            # Live model with no GitLab account: verify transport and no GitLab requests.
+            before = len(requests)
+            page.get_by_role('button',name='Connections').click()
+            page.get_by_role('combobox',name='Source',exact=True).select_option('sample')
+            page.locator('#llm-key').fill('fake-llm-token')
+            page.get_by_role('button',name='Use sample with model').click()
+            expect(page.get_by_text('Sample · live model')).to_be_visible()
+            page.get_by_role('button',name='Review',exact=True).click()
+            page.get_by_label('What looks off?').fill('What if we have zero attempts?')
+            page.get_by_role('button',name='Ask for review').click()
+            expect(page.get_by_text('Fixture review response.',exact=False)).to_be_visible()
+            assert requests[before:] == [('POST','/v1/chat/completions')], requests[before:]
+
+            # Directory picker and targeted source, not shell access or auto-upload.
+            with tempfile.TemporaryDirectory() as tmp:
+                folder = Path(tmp) / 'LocalProject'
+                (folder / '.git').mkdir(parents=True)
+                (folder / '.git' / 'config').write_text('not visible')
+                (folder / 'private.pem').write_text('not visible')
+                (folder / 'main.js').write_text('const LOCAL_FIXTURE = true;')
+                (folder / 'notes.md').write_text('PRIVATE_NOT_SELECTED')
+                page.get_by_role('button',name='Connections').click()
+                page.get_by_role('combobox',name='Source',exact=True).select_option('local')
+                page.locator('#local-picker').set_input_files(str(folder))
+                page.locator('#llm-key').fill('fake-llm-token')
+                before = len(requests)
+                page.get_by_role('button',name='Open folder').click()
+                expect(page.get_by_text('Local folder · live model')).to_be_visible()
+                expect(page.locator('#file-list button')).to_have_count(2)
+                page.get_by_role('button',name='main.js',exact=True).click()
+                expect(page.locator('#code')).to_contain_text('LOCAL_FIXTURE')
+                assert len(requests) == before
+                page.get_by_role('button',name='Include file').click()
+                page.get_by_label('What looks off?').fill('Check the local fixture.')
+                page.get_by_role('button',name='Ask for review').click()
+                expect(page.get_by_text('Fixture review response.',exact=False)).to_be_visible()
+                assert requests[before:] == [('POST','/v1/chat/completions')]
+
+            # Open the actual release preview with file:// and networking denied.
+            if os.environ.get('PORTABLE_WORKBENCH'):
+                offline = browser.new_context(offline=True, accept_downloads=True)
+                portable = offline.new_page()
+                portable.on('pageerror', lambda error: errors.append(str(error)))
+                portable.goto(Path(os.environ['PORTABLE_WORKBENCH']).resolve().as_uri())
+                expect(portable.get_by_text('Demo · no network')).to_be_visible()
+                expect(portable.get_by_role('button',name='Connections')).to_be_hidden()
+                portable.get_by_label('What looks off?').fill('What if attempts is zero?')
+                portable.get_by_role('button',name='Ask for review').click()
+                expect(portable.get_by_text('Verify · What should attempts: 0 mean?',exact=False)).to_be_visible()
+                portable.get_by_role('button',name='Epic to issues').click()
+                portable.get_by_role('button',name='Draft issues').click()
+                with portable.expect_download() as download:
+                    portable.get_by_role('button',name='Download Markdown').click()
+                assert 'Honor cancellation' in Path(download.value.path()).read_text()
+                offline.close()
             page.set_viewport_size(dict(width=390,height=844))
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
             assert not unexpected and not errors, (unexpected, errors)

@@ -12,3 +12,7 @@ pre{background:var(--bg);border:1px solid var(--stroke);border-radius:9px;margin
 dialog{width:min(32rem,calc(100% - 2rem));max-height:90svh;background:var(--surface);color:var(--text);padding:1.2rem;border:1px solid var(--stroke);border-radius:12px}dialog::backdrop{background:var(--backdrop)}#connect-error{color:var(--error);min-height:1em;font-size:.85rem}
 @media(max-width:960px){.columns{grid-template-columns:minmax(135px,.65fr) minmax(230px,1.35fr)}.task{grid-column:1/-1}.top{gap:1rem}}
 @media(max-width:570px){.top{flex-wrap:wrap}.top-actions{gap:.6rem}.top nav{order:3;width:100%}.mast{align-items:start;flex-direction:column}.columns{grid-template-columns:1fr}.task{grid-column:auto}.files ul{max-height:10rem}pre{min-height:8rem}.project-card{padding-left:.75rem}}
+select{display:block;width:100%;padding:.55rem .66rem;border:1px solid var(--stroke);border-radius:8px;background:var(--bg);color:var(--text);font:inherit}
+fieldset{border:0;padding:0;margin:0;min-width:0}
+#status{margin:0 0 .9rem;padding:.52rem .72rem;border-radius:7px;border:1px solid var(--stroke);overflow-wrap:anywhere}
+.draft-actions{display:flex;flex-wrap:wrap;gap:.5rem;margin:.55rem 0}

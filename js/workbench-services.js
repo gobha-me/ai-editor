@@ -47,17 +47,57 @@ const EPIC_QUERY = `query EpicForDecomposition($path: ID!, $iid: String!) {
     } }
 }`;
 
-export async function openLiveWorkbench(cfg) {
-    const git = serviceUrl(cfg.git);
+function requireSecureToken(base, token) {
+    const url = new URL(base);
+    if (token && url.protocol !== 'https:' && !['localhost','127.0.0.1','[::1]'].includes(url.hostname)) {
+        throw new Error('Use HTTPS when sending a service token or API key.');
+    }
+}
+
+function modelConnection(cfg, reference) {
     const modelBase = serviceUrl(cfg.llm);
-    const [owner, repo] = splitProject(cfg.project);
     const model = cfg.model.trim();
     if (!model) throw new Error('Enter a model ID.');
-    const connection = Object.freeze({url:git, token:cfg.gitToken});
-    const snapshot = await openGitLabDefaultBranchSnapshot(connection, owner, repo);
+    requireSecureToken(modelBase,cfg.llmKey);
     return {
-        ...snapshot, demo:false, model,
-        inferenceOrigin:new URL(modelBase).origin,
+        model, inferenceOrigin:new URL(modelBase).origin,
+        async ask(mode, prompt, files, history = []) {
+            const headers = {'Content-Type':'application/json'};
+            if (cfg.llmKey) headers.Authorization = 'Bearer ' + cfg.llmKey;
+            const resp = await fetch(modelBase + '/chat/completions', {
+                method:'POST', redirect:'error', headers, signal:AbortSignal.timeout(90000),
+                body:JSON.stringify({model, stream:false, messages:[
+                    {role:'system',content:mode === 'review' ? REVIEW : DRAFT},
+                    ...history.slice(-6),
+                    {role:'user',content:JSON.stringify({snapshot:reference, questionOrRequirements:prompt, files})}
+                ]})
+            }).catch(() => {
+                throw new Error('Could not reach the model from this browser. Check the URL, TLS, allowed origins (CORS), and intranet policy.');
+            });
+            if (!resp.ok) throw new Error(`Model request failed (HTTP ${resp.status}). Check the endpoint, model, and key.`);
+            const data = await resp.json();
+            const reply = data?.choices?.[0]?.message?.content;
+            if (typeof reply !== 'string' || !reply.trim()) throw new Error('Model returned no text.');
+            return reply;
+        }
+    };
+}
+
+export function connectSampleModel(cfg) {
+    return {...demoWorkbench, ...modelConnection(cfg, demoWorkbench.sha), demo:false, kind:'sample'};
+}
+
+export async function openLiveWorkbench(cfg) {
+    const git = serviceUrl(cfg.git);
+    requireSecureToken(git,cfg.gitToken);
+    const [owner, repo] = splitProject(cfg.project);
+    const connection = Object.freeze({url:git, token:cfg.gitToken});
+    const snapshot = await openGitLabDefaultBranchSnapshot(connection, owner, repo).catch(error => {
+        if (error instanceof TypeError) throw new Error('Could not reach GitLab from this browser. Check the URL, TLS, allowed origins (CORS), and intranet policy.');
+        throw error;
+    });
+    return {
+        ...snapshot, ...modelConnection(cfg, snapshot.sha), demo:false, kind:'gitlab',
         gitOrigin:new URL(git).origin,
         async epic(ref) {
             const variables = parseEpicRef(ref);
@@ -74,23 +114,6 @@ export async function openLiveWorkbench(cfg) {
                 throw new Error('GitLab did not return an accessible epic. Check the group, edition and permissions, or paste the requirements.');
             }
             return {title:item.title, description:item.features?.description?.description || ''};
-        },
-        async ask(mode, prompt, files, history = []) {
-            const headers = {'Content-Type':'application/json'};
-            if (cfg.llmKey) headers.Authorization = 'Bearer ' + cfg.llmKey;
-            const resp = await fetch(modelBase + '/chat/completions', {
-                method:'POST', redirect:'error', headers, signal:AbortSignal.timeout(90000),
-                body:JSON.stringify({model, stream:false, messages:[
-                    {role:'system',content:mode === 'review' ? REVIEW : DRAFT},
-                    ...history.slice(-6),
-                    {role:'user',content:JSON.stringify({snapshot:snapshot.sha, questionOrRequirements:prompt, files})}
-                ]})
-            });
-            if (!resp.ok) throw new Error(`Model request failed (HTTP ${resp.status}). Check the endpoint, model, and key.`);
-            const data = await resp.json();
-            const reply = data?.choices?.[0]?.message?.content;
-            if (typeof reply !== 'string' || !reply.trim()) throw new Error('Model returned no text.');
-            return reply;
         },
         async publish({title, body}) {
             if (!title.trim() || title.length > 255 || !body.trim()) throw new Error('Give the issue a title and body.');
@@ -130,7 +153,7 @@ assert.equal(delayFor(10), 8000);
 };
 export const DEMO_REQUIREMENTS = 'Honor cancellation before the next attempt. Preserve the existing backoff cap, and cover the cancelled job with a test.';
 export const demoWorkbench = {
-    demo:true, model:'Scripted demo', project:'relay / delivery', branch:'main', sha:'b7c2a9d4aa1ddf687c9290d64279e930402d4f4f',
+    demo:true, kind:'demo', model:'Scripted demo', project:'relay / delivery', branch:'main', sha:'b7c2a9d4aa1ddf687c9290d64279e930402d4f4f',
     listFiles:async () => Object.keys(SAMPLE).map(path => ({path, type:'file'})),
     readFile:async path => ({content:SAMPLE[path]}),
     epic:async ref => { parseEpicRef(ref); return {title:'Make delivery cancellation explicit',description:DEMO_REQUIREMENTS}; },
@@ -140,3 +163,31 @@ export const demoWorkbench = {
             {title:'Stop retries when a delivery is cancelled',body:'## Requirement\nHonor cancellation before the next attempt.\n\n## Evidence\nsrc/retry.js:7–16 has no cancellation check.\n\n## Acceptance\n- An aborted job does not start another attempt.\n- The 8-second backoff cap is preserved.\n- Add a test that aborts during a wait.\n\n## Dependencies\nAgree on the public cancellation error.'}
         ]})
 };
+
+// File handles stay in tab memory. Ignore dot directories, common dependency
+// trees and likely credential files; no file is sent unless separately marked.
+const OMIT = /^(?:\.|node_modules$|vendor$|dist$|build$|target$|id_(?:ed25519|rsa|ecdsa)(?:$|\.)|(?:credentials|secrets?)(?:$|\.)|.*\.(?:key|pem|p12|pfx|kdbx)$)/i;
+export function localWorkbench(picked, cfg) {
+    const entries = new Map();
+    const project = picked[0]?.webkitRelativePath.split('/')[0];
+    for (const file of picked) {
+        const path = file.webkitRelativePath.split('/').slice(1);
+        if (!path.length || path.some(part => !part || OMIT.test(part))) continue;
+        entries.set(path.join('/'),file);
+        if (entries.size > 20000) throw new Error('Choose a smaller source folder (limit: 20,000 files).');
+    }
+    if (!entries.size) throw new Error('No reviewable files found in this folder.');
+    const reference = 'Local folder, not a Git commit';
+    return {
+        ...modelConnection(cfg, reference), kind:'local', demo:false, project, branch:null, sha:null,
+        async listFiles() {
+            return [...entries.keys()].sort().map(path => ({path,type:'file'}));
+        },
+        async readFile(path) {
+            const file = entries.get(path);
+            if (!file) throw new Error('This file is not in the selected folder.');
+            if (file.size > 1024 * 1024) throw new Error('Files larger than 1 MiB are not read. Choose a smaller file.');
+            return {content:await file.text()};
+        }
+    };
+}
