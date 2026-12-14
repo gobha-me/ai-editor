@@ -17,7 +17,7 @@ test('drafts accept fenced JSON and normalize titles', () => {
 test('model text never falls through to a published or malformed draft', () => {
     for (const value of ['prose','null','{"assessment":"x","issues":[null]}',
         '{"assessment":"x","issues":[{"title":"x","body":" "}]}',
-        JSON.stringify({assessment:'x',issues:Array(7).fill({title:'x',body:'x'})})]) {
+        JSON.stringify({assessment:'x',issues:Array(13).fill({title:'x',body:'x'})})]) {
         assert.throws(() => parseDrafts(value));
     }
 });
