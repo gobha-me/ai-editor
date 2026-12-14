@@ -207,7 +207,7 @@ test('production rate limiting does not import the excluded eval tree', async ()
 
 test('security-sensitive vendor versions are exact', async () => {
     const packageJson = JSON.parse(await read('vendor/package.json'));
-    assert.equal(packageJson.dependencies.dompurify, '3.4.14');
+    assert.equal(packageJson.dependencies.dompurify, '3.5.1');
     assert.equal(packageJson.devDependencies.esbuild, '0.28.2');
     assert.equal(packageJson.devDependencies.playwright, '1.62.1');
 });
