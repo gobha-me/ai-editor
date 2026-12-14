@@ -42,8 +42,20 @@
             <p class="eyebrow">02 / EVIDENCE</p><h2 id="source-title">Source</h2>
             <p class="muted" id="source-help">Select a file to include it as context. Marked files and recent review turns go to inference.</p>
             <div id="file-head"><code id="file-name"></code><button id="include-file" type="button" aria-pressed="false" disabled>Include file</button></div>
+            <fieldset id="excerpt-controls" disabled>
+                <legend class="sr-only">Include a source excerpt</legend>
+                <div class="excerpt-row">
+                    <label for="block-name">Find function/table<input id="block-name" type="text"></label>
+                    <button id="find-block" type="button">Find</button>
+                </div>
+                <div class="excerpt-row">
+                    <label for="from-line">From line<input id="from-line" type="number" min="1" step="1"></label>
+                    <label for="to-line">To line<input id="to-line" type="number" min="1" step="1"></label>
+                    <button id="include-lines" type="button">Include lines</button>
+                </div>
+            </fieldset>
             <pre id="code" tabindex="0" aria-label="Source code"></pre>
-            <ul id="included-files" aria-label="Files included as model context"></ul>
+            <ul id="included-files" aria-label="Files and excerpts included as model context"></ul>
         </section>
         <section id="review" class="pane task" aria-labelledby="review-title">
             <p class="eyebrow">03 / COLLABORATE</p><h2 id="review-title">Second opinion</h2>

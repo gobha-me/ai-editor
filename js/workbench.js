@@ -1,4 +1,5 @@
 import {DEMO_REQUIREMENTS, demoWorkbench, openLiveWorkbench, parseDrafts, connectSampleModel, localWorkbench, issueWeight, projectInGroup} from './workbench-services.js';
+import {findBlock, sliceLines} from './workbench-excerpt.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, text, className) => {
@@ -56,6 +57,7 @@ function drawContext() {
     $('include-file').textContent = included ? 'Included ✓' : 'Include file';
     $('include-file').setAttribute('aria-pressed', String(included));
     $('include-file').disabled = !selected || !selectedContent;
+    $('excerpt-controls').disabled = !selected || !selectedContent;
     $('included-files').replaceChildren(...[...context.keys()].map(path => {
         const li = el('li');
         const button = el('button', path+' ×');
@@ -67,10 +69,15 @@ function drawContext() {
     }));
 }
 
+function clearExcerptFields() {
+    $('block-name').value = $('from-line').value = $('to-line').value = '';
+}
+
 async function read(path) {
     const request = ++fileRequest;
     selected = path;
     selectedContent = '';
+    clearExcerptFields();
     $('file-name').textContent = path;
     $('code').textContent = 'Reading pinned source…';
     drawFiles();
@@ -80,8 +87,8 @@ async function read(path) {
         if (request !== fileRequest) return;
         const raw = String(doc.content ?? '');
         if (raw.includes('\0')) throw new Error('Binary file cannot be included as review context.');
-        selectedContent = raw.slice(0,MAX_SOURCE);
-        const numbered = selectedContent.split('\n').map((line,i) => String(i+1).padStart(4)+'  '+line).join('\n');
+        selectedContent = raw;
+        const numbered = raw.slice(0,MAX_SOURCE).split(/\r\n|\n|\r/).map((line,i) => String(i+1).padStart(4)+'  '+line).join('\n');
         $('code').textContent = numbered + (raw.length > MAX_SOURCE ? '\n… truncated to first '+MAX_SOURCE+' characters' : '');
         drawContext();
     } catch (error) {
@@ -96,6 +103,7 @@ function resetState(service, listing) {
     active = service;
     files = listing.filter(f => f.type === 'file' && typeof f.path === 'string');
     selected = null; selectedContent = ''; resetHistory(); epicLabel = '';
+    clearExcerptFields();
     context.clear();
     $('project-name').textContent = active.project;
     $('workspace-kind').textContent = {
@@ -108,7 +116,7 @@ function resetState(service, listing) {
     $('epic-scope').textContent = active.rootGroup ? '· '+active.rootGroup+' · enter epic number' : '';
     $('source-help').textContent = active.demo
         ? 'Review the sample or change which files are included. Demo replies never leave your browser.'
-        : 'Only included files and recent review turns go to ' + active.inferenceOrigin + '.';
+        : 'Only included files, excerpts, and recent review turns go to ' + active.inferenceOrigin + '.';
     $('filter').value = '';
     $('question').value = '';
     $('requirements').value = ['demo','sample'].includes(active.kind) ? DEMO_REQUIREMENTS : '';
@@ -125,7 +133,20 @@ function resetState(service, listing) {
 }
 
 function payload() {
-    return [...context].map(([path,content]) => ({path,content:content.split('\n').map((l,i)=>`${i+1}: ${l}`).join('\n')}));
+    return [...context].map(([path,{content,start}]) => ({
+        path,
+        content:content.split(/\r\n|\n|\r/).map((line,i) => `${start+i}: ${line}`).join('\n')
+    }));
+}
+
+function includeContext(path, content, start = 1) {
+    if (!context.has(path) && context.size >= MAX_INCLUDED) {
+        setStatus('Include up to '+MAX_INCLUDED+' files or excerpts per request.');
+        return;
+    }
+    context.set(path,{content,start});
+    resetHistory();
+    drawContext();
 }
 async function submit(form, work) {
     if (busy) return;
@@ -230,10 +251,33 @@ $('epic-tab').onclick = () => show('epic');
 $('filter').oninput = drawFiles;
 $('include-file').onclick = () => {
     if (!selected || !selectedContent) return;
-    if (context.has(selected)) { context.delete(selected); resetHistory(); }
-    else if (context.size >= MAX_INCLUDED) { setStatus('Include up to '+MAX_INCLUDED+' files per request.'); return; }
-    else { context.set(selected,selectedContent); resetHistory(); }
-    drawContext();
+    if (context.delete(selected)) { resetHistory(); drawContext(); }
+    else includeContext(selected,selectedContent.slice(0,MAX_SOURCE));
+};
+$('find-block').onclick = () => {
+    if (!selected || !selectedContent) return;
+    const name = value('block-name');
+    const block = findBlock(selectedContent,name);
+    if (!block) {
+        $('from-line').value = $('to-line').value = '';
+        setStatus(name ? 'No matching definition found in '+selected+'.' : 'Enter a function or table name.');
+        return;
+    }
+    $('from-line').value = block.start;
+    $('to-line').value = block.end;
+    setStatus('Found '+name+' on lines '+block.start+'–'+block.end+'.');
+};
+$('include-lines').onclick = () => {
+    if (!selected || !selectedContent) return;
+    const start = $('from-line').valueAsNumber;
+    const end = $('to-line').valueAsNumber;
+    try {
+        const content = sliceLines(selectedContent,start,end);
+        if (content.length > MAX_SOURCE) throw new Error('Choose a range of up to '+MAX_SOURCE+' characters.');
+        includeContext(selected+'#L'+start+'-L'+end,content,start);
+    } catch (error) {
+        setStatus(error.message);
+    }
 };
 function updateSource() {
     const source = value('workspace-source');
@@ -253,9 +297,9 @@ async function openWorkspace(next) {
     resetState(next,await next.listFiles());
     if (['demo','sample'].includes(next.kind)) {
         await read('src/retry.js');
-        context.set('src/retry.js',selectedContent);
+        context.set('src/retry.js',{content:selectedContent.slice(0,MAX_SOURCE),start:1});
         const test = await next.readFile('tests/retry.test.js');
-        context.set('tests/retry.test.js',test.content);
+        context.set('tests/retry.test.js',{content:test.content,start:1});
         drawContext();
     }
 }
