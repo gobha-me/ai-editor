@@ -22,6 +22,8 @@ echo "[base-path] BASE_HREF=${BASE_HREF}"
 # Render from the pristine template before serving or generating nginx config.
 sh /opt/ai-editor/render-deployment-index.sh \
     /opt/ai-editor/index.template.html /usr/share/nginx/html/index.html "$BASE_HREF"
+sh /opt/ai-editor/render-deployment-index.sh \
+    /opt/ai-editor/workbench.template.html /usr/share/nginx/html/workbench.html "$BASE_HREF"
 
 # ── 1. Generate nginx config ──
 cat > /etc/nginx/conf.d/default.conf <<ENDOFCONF

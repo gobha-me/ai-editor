@@ -44,6 +44,8 @@ class Fixture(BaseHTTPRequestHandler):
                                      default_branch='trunk', visibility='private'))
         if url.path.endswith('/repository/branches/trunk'):
             return self.respond(dict(name='trunk', protected=True, commit=dict(id=commit)))
+        if url.path.endswith('/repository/tree') and parse_qs(url.query).get('ref') == [commit]:
+            return self.respond([dict(path='src/example.js', name='example.js', type='blob', id='b' * 40)])
         if url.path.endswith('/repository/files/src%2Fexample.js') and parse_qs(url.query).get('ref') == [commit]:
             return self.respond(dict(file_name='example.js', file_path='src/example.js',
                                      content=base64.b64encode(b'export const enabled = false;\n').decode(),
@@ -53,12 +55,27 @@ class Fixture(BaseHTTPRequestHandler):
     def do_POST(self):
         requests.append(('POST', self.path))
         body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        if self.path in ('/api/graphql', '/api/v4/projects/engineering%2Freview/issues'):
+            if self.headers.get('Private-Token') != 'fake-gitlab-token':
+                return self.respond(status=403)
+            if self.path == '/api/graphql':
+                assert body['variables'] == dict(path='engineering',iid='12')
+                assert 'workItem(iid: $iid)' in body['query'] and 'mutation' not in body['query']
+                return self.respond(dict(data=dict(namespace=dict(workItem=dict(
+                    title='Feature rollout', workItemType=dict(name='Epic'),
+                    features=dict(description=dict(description='Enable the fixture.')))))))
+            assert body['title'] == 'Enable the feature' and commit in body['description']
+            return self.respond(dict(iid=77,title=body['title']), status=201)
         if self.path != '/v1/chat/completions' or self.headers.get('Authorization') != 'Bearer fake-llm-token':
             return self.respond(status=403)
         assert body['model'] == 'fixture-model' and body['stream'] is False
-        assert 'export const enabled = false;' in body['messages'][0]['content']
+        assert 'export const enabled = false;' in body['messages'][-1]['content']
+        reply = 'Fixture review response.'
+        if 'Draft GitLab issues' in body['messages'][0]['content']:
+            reply = json.dumps(dict(assessment='Fixture code disables the feature.',
+                                    issues=[dict(title='Enable the feature',body='Acceptance: enabled is true.')]))
         self.respond(dict(id='smoke', model='fixture-model',
-                          choices=[dict(index=0, message=dict(role='assistant', content='Fixture review response.'),
+                          choices=[dict(index=0, message=dict(role='assistant', content=reply),
                                         finish_reason='stop')], usage=dict(prompt_tokens=5, completion_tokens=4)))
 
 
@@ -78,6 +95,9 @@ gitlab, git_origin = start(Fixture)
 llm, llm_origin = start(Fixture)
 subprocess.run(['sh', str(root / 'render-deployment-index.sh'), str(root / 'index.html'), str(site / 'index.html'), '/'],
                env=dict(os.environ, INTRANET_ONLY='1', GITLAB_ORIGIN=git_origin, LLM_ORIGIN=llm_origin), check=True)
+if (root / 'workbench.html').is_file():
+    subprocess.run(['sh', str(root / 'render-deployment-index.sh'), str(root / 'workbench.html'), str(site / 'workbench.html'), '/'],
+                   env=dict(os.environ, INTRANET_ONLY='1', GITLAB_ORIGIN=git_origin, LLM_ORIGIN=llm_origin), check=True)
 origins = {app_origin, git_origin, llm_origin}
 unexpected, errors = [], []
 
@@ -153,6 +173,57 @@ try:
         }""")
         assert result == dict(editorLoaded=False, preactFailed=True, markedLoaded=False), result
         assert not unexpected, unexpected
+        if (site / 'workbench.html').is_file():
+            # Play the actual entry point with keyboard/click inputs, not a direct client call.
+            from playwright.sync_api import expect
+            ui = browser.new_context(service_workers='block', viewport=dict(width=1440,height=900))
+            ui.route('**/*', no_external)
+            page = ui.new_page()
+            page.on('pageerror', lambda error: errors.append(str(error)))
+            page.goto(app_origin + '/workbench.html')
+            expect(page.get_by_text('Demo · no network')).to_be_visible()
+            expect(page.get_by_text('b7c2a9d4aa1d',exact=False)).to_be_visible()
+            if os.environ.get('WORKBENCH_SCREENSHOT'):
+                page.screenshot(path=os.environ['WORKBENCH_SCREENSHOT'],full_page=True)
+            page.get_by_label('What looks off?').fill('What happens if we have zero attempts?')
+            page.get_by_role('button',name='Ask for review').click()
+            expect(page.get_by_text('Verify · What should attempts: 0 mean?',exact=False)).to_be_visible()
+            page.get_by_role('button',name='Epic to issues').click()
+            page.get_by_role('button',name='Draft issues').click()
+            expect(page.get_by_role('button',name='Demo · publishing disabled')).to_be_disabled()
+            assert len(requests) == 5, requests
+            page.get_by_role('button',name='Connections').click()
+            for field,data in {'git-url':git_origin,'git-project':'engineering/review','git-token':'fake-gitlab-token',
+                'llm-url':llm_origin+'/v1','llm-model':'fixture-model','llm-key':'fake-llm-token'}.items():
+                page.locator('#'+field).fill(data)
+            page.get_by_role('button',name='Pin default branch').click()
+            expect(page.get_by_text('trunk @ '+commit[:12])).to_be_visible()
+            page.get_by_role('button',name='src/example.js',exact=True).click()
+            expect(page.get_by_text('export const enabled = false;',exact=False)).to_be_visible()
+            page.get_by_role('button',name='Include file').click()
+            page.get_by_role('button',name='Review',exact=True).click()
+            page.get_by_label('What looks off?').fill('Why is the feature disabled?')
+            page.get_by_role('button',name='Ask for review').click()
+            expect(page.get_by_text('Fixture review response.',exact=False)).to_be_visible()
+            page.get_by_role('button',name='Epic to issues').click()
+            page.get_by_label('GitLab epic').fill('engineering&12')
+            page.get_by_role('button',name='Load epic').click()
+            expect(page.get_by_label('Requirements',exact=True)).to_have_value('Feature rollout\n\nEnable the fixture.')
+            page.get_by_role('button',name='Draft issues').click()
+            expect(page.get_by_label('Issue 1 title')).to_have_value('Enable the feature')
+            publish = page.get_by_role('button',name='Create this issue')
+            before = len(requests)
+            page.once('dialog',lambda dlg:dlg.dismiss())
+            publish.click()
+            assert len(requests) == before
+            page.once('dialog',lambda dlg:dlg.accept())
+            publish.click()
+            expect(page.get_by_role('link',name='Open GitLab issue #77')).to_be_visible()
+            assert requests[-1] == ('POST','/api/v4/projects/engineering%2Freview/issues')
+            assert len([r for r in requests if r[1].endswith('/issues')]) == 1
+            page.set_viewport_size(dict(width=390,height=844))
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+            assert not unexpected and not errors, (unexpected, errors)
         browser.close()
     print('Intranet browser smoke: local vendors, GitLab read at pinned SHA, LLM transport, public CSP block passed.')
 finally:

@@ -34,6 +34,19 @@ The page's content policy allows network connections to itself and the two
 explicit origins; it is not a substitute for intranet egress controls or
 GitLab permissions, and it does not prohibit top-level navigation.
 
+## Open the Workbench
+
+Open `/workbench.html` directly or choose **Workbench** in the classic editor.
+The demo uses built-in sample source and scripted answers without network calls.
+For real use, choose **Connections** and pin the default branch. Mark up to four
+files as context and ask for a second opinion, or switch to **Epic to issues**.
+The GitLab epic field accepts a group-scoped reference such as `team/platform&42`.
+If the instance does not expose the GitLab Work Item GraphQL API or the epic is
+inaccessible, paste its requirements. Issue drafts are editable. **Create this
+issue** confirms and submits just that issue; the epic reference appears in the
+issue body, not as a GitLab parent-child link. Read-only tokens cannot publish.
+Use the classic editor for existing editing and general Git workflows.
+
 ## Acceptance
 
 1. Block public egress on the browser and serving host. Start the imported
@@ -52,4 +65,4 @@ GitLab permissions, and it does not prohibit top-level navigation.
 Playwright Chromium with a clean context and loopback fixtures. The static
 root must contain the runtime assets and six built vendor files from the
 Dockerfile. The smoke test rewrites that test root's index. It exercises the
-GitLab snapshot handle and chat client, not the future review UI or real services.
+GitLab snapshot, assistant transport, and actual Workbench UI with fixture services. They do not validate the real intranet services.
