@@ -2,7 +2,7 @@
 
 # Immutable build/runtime inputs. Keep the human-readable tags for update
 # discovery; the digests are the authority used by every build.
-FROM node:22-slim@sha256:83f487e0a63425e5b4d146fb5e5be574bcbe1b7b843d3ebafdd95eaf7767a7e5 AS vendor-build
+FROM --platform=$BUILDPLATFORM node:22-slim@sha256:83f487e0a63425e5b4d146fb5e5be574bcbe1b7b843d3ebafdd95eaf7767a7e5 AS vendor-build
 
 WORKDIR /build
 
