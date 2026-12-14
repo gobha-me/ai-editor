@@ -271,6 +271,12 @@ const gitlabProvider = {
         }));
     },
 
+    async getBranch(connection, owner, repo, name) {
+        const branch = await this.request(connection, 'GET',
+            `/projects/${projectId(owner, repo)}/repository/branches/${encodeURIComponent(name)}`);
+        return { name: branch.name, protected: branch.protected, sha: branch.commit?.id };
+    },
+
     async createBranch(connection, owner, repo, name, from = 'main') {
         try {
             await this.request(connection, 'POST',

@@ -33,6 +33,9 @@ async function _defaultLoader() {
         const bundleUrl = new URL('vendor/preact-htm-bundle.js', document.baseURI).href;
         return await import(bundleUrl);
     } catch (e) {
+        if (document.documentElement.dataset.deployment === 'intranet') {
+            throw new Error('Preact bundle missing or invalid. Reinstall the complete intranet image.', { cause: e });
+        }
         console.warn('[preact-mount] Local vendor bundle unavailable, falling back to CDN:', e.message);
     }
 

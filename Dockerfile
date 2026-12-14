@@ -52,7 +52,8 @@ LABEL org.opencontainers.image.title="AI Editor" \
 
 ENV BASE_PATH=/
 
-COPY index.html /usr/share/nginx/html/
+COPY index.html /opt/ai-editor/index.template.html
+COPY render-deployment-index.sh /opt/ai-editor/render-deployment-index.sh
 COPY CHANGELOG.md /usr/share/nginx/html/
 COPY assets /usr/share/nginx/html/assets
 COPY css /usr/share/nginx/html/css

@@ -19,6 +19,10 @@ fi
 echo "[base-path] BASE_PATH=${BASE_PATH}"
 echo "[base-path] BASE_HREF=${BASE_HREF}"
 
+# Render from the pristine template before serving or generating nginx config.
+sh /opt/ai-editor/render-deployment-index.sh \
+    /opt/ai-editor/index.template.html /usr/share/nginx/html/index.html "$BASE_HREF"
+
 # ── 1. Generate nginx config ──
 cat > /etc/nginx/conf.d/default.conf <<ENDOFCONF
 server {
@@ -82,8 +86,3 @@ ENDOFCONF
 
 echo "[base-path] nginx config:"
 cat /etc/nginx/conf.d/default.conf
-
-# ── 2. Inject <base href> into index.html ──
-sed -i "s|<head>|<head>\n    <base href=\"${BASE_HREF}\">|" /usr/share/nginx/html/index.html
-
-echo "[base-path] Injected <base href=\"${BASE_HREF}\"> into index.html"

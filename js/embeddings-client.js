@@ -87,6 +87,9 @@ const EmbeddingsClient = {
      * Initialize local mode (Transformers.js)
      */
     async _initLocal(modelName) {
+        if (document.documentElement.dataset.deployment === 'intranet') {
+            throw new Error('Browser embeddings require external downloads. Configure an internal embedding endpoint instead.');
+        }
         console.log('[Embeddings] Loading Transformers.js...');
 
         // Dynamically import Transformers.js — try local vendor first, then CDN
