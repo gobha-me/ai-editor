@@ -21,8 +21,7 @@ and do not reserve future phases or releases.
 | [UI event dispatch](DESIGN-ui-event-dispatch.md) | Delegated actions and the no-inline-handler invariant |
 
 [ARCHITECTURE.md](ARCHITECTURE.md) owns the system map. [SECURITY.md](SECURITY.md)
-owns security policy. [ROADMAP.md](ROADMAP.md) owns product outcomes and
-deferrals. User-facing tool and profile guidance lives in [TOOLS.md](TOOLS.md)
+owns security policy. User-facing tool and profile guidance lives in [TOOLS.md](TOOLS.md)
 and [PROFILES_AND_TOOLS.md](PROFILES_AND_TOOLS.md).
 
 When behavior and prose disagree, fail closed, inspect the executable tests, and

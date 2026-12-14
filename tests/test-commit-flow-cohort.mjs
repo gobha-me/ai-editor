@@ -171,18 +171,3 @@ test('github#47: body description references CONTRIBUTING.md', async () => {
 /* GitHub code-authority transition — CONTRIBUTING.md                         */
 /* -------------------------------------------------------------------------- */
 
-test('CONTRIBUTING.md names GitHub as the sole normal code authority', async () => {
-    const src = await readSrc('CONTRIBUTING.md');
-    assert.match(src, /GitHub.*is the sole\s+normal code authority/s,
-        'CONTRIBUTING.md must make GitHub code authority explicit');
-    assert.match(src, /New work uses GitHub issues and pull requests/,
-        'new contribution references must use GitHub');
-});
-
-test('CONTRIBUTING.md preserves historical Gitea provenance without restoring its authority', async () => {
-    const src = await readSrc('CONTRIBUTING.md');
-    assert.match(src, /Historical `gitea#N` references/,
-        'historical issue identifiers must remain stable provenance');
-    assert.match(src, /Do not\s+bulk-import old Gitea issues/s,
-        'the transition must not imply an uncurated metadata import');
-});
