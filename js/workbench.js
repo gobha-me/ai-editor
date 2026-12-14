@@ -1,4 +1,4 @@
-import {DEMO_REQUIREMENTS, demoWorkbench, openLiveWorkbench, parseDrafts, connectSampleModel, localWorkbench, issueWeight, projectInGroup} from './workbench-services.js';
+import {DEMO_REQUIREMENTS, demoWorkbench, openLiveWorkbench, parseDrafts, connectSampleModel, localWorkbench, issueWeight, projectInGroup, issuesToGitLabMarkdown} from './workbench-services.js';
 import {findBlock, sliceLines} from './workbench-excerpt.js';
 
 const $ = id => document.getElementById(id);
@@ -126,6 +126,7 @@ function resetState(service, listing) {
     $('messages').replaceChildren();
     $('assessment').replaceChildren();
     $('drafts').replaceChildren();
+    $('draft-export-actions').hidden = $('draft-export-text').hidden = true;
     message('messages','Ready',active.demo ? 'Try a review with the included retry example. Demo answers are scripted and no GitLab writes are available.' : 'Choose source files, then ask for a second opinion. Code goes to '+active.inferenceOrigin+'.','empty');
     drawFiles();
     drawContext();
@@ -159,14 +160,33 @@ async function submit(form, work) {
     finally { busy = false; button.disabled = false; $('connect').disabled = false; }
 }
 
+function downloadMarkdown(markdown, filename) {
+    const url = URL.createObjectURL(new Blob([markdown+'\n'], {type:'text/markdown'}));
+    const link = el('a');
+    link.href = url;
+    link.download = filename;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url),30000);
+}
+
+function readDraft(card) {
+    return {
+        title:card.querySelector('[name="title"]').value,
+        body:card.querySelector('[name="body"]').value,
+        weight:card.querySelector('[name="weight"]').value
+    };
+}
+
 function draftCard(issue, index, approvedSource) {
     const section = el('section', null, 'draft');
     const title = el('input');
     const titleLabel = el('label','Issue '+(index+1)+' title');
     title.maxLength = 255;
+    title.name = 'title';
     title.value = issue.title;
     titleLabel.append(title);
     const body = el('textarea');
+    body.name = 'body';
     const bodyLabel = el('label','Issue '+(index+1)+' body');
     body.value = issue.body + (approvedSource ? '\n\nSource requirements: '+approvedSource : '') +
         '\n\nReview source: '+active.project+(active.sha ? ' @ '+active.sha : ' (local folder; no Git commit)');
@@ -179,7 +199,10 @@ function draftCard(issue, index, approvedSource) {
     const weight = el('input');
     const weightLabel = el('label','Weight (whole number)');
     weight.type = 'number';
-    weight.min = '0'; weight.step = '1'; weight.max = '2147483647';
+    weight.name = 'weight';
+    weight.min = '0'; weight.step = '1';
+    weight.max = String(active.publish ? 2147483647 : Number.MAX_SAFE_INTEGER);
+    weight.value = issue.weight ?? '';
     weightLabel.append(weight);
     const parent = el('input');
     parent.type = 'checkbox';
@@ -188,7 +211,15 @@ function draftCard(issue, index, approvedSource) {
     parentLabel.prepend(parent);
     parentLabel.hidden = !approvedSource || !active.publish;
     const routing = el('div',null,'draft-routing');
-    routing.append(projectLabel,weightLabel);
+    const weightField = el('div');
+    weightField.append(weightLabel);
+    if (issue.weight_rationale) {
+        const rationale = el('p',issue.weight_rationale,'muted weight-rationale');
+        rationale.id = 'draft-weight-rationale-'+index;
+        weight.setAttribute('aria-describedby',rationale.id);
+        weightField.append(rationale);
+    }
+    routing.append(projectLabel,weightField);
     const button = el('button',active.publish ? 'Create this issue' : active.demo ? 'Demo · publishing disabled' : 'No GitLab connection');
     button.type = 'button';
     button.disabled = !active.publish;
@@ -229,22 +260,40 @@ function draftCard(issue, index, approvedSource) {
     });
     const download = el('button','Download Markdown');
     download.type = 'button';
-    download.onclick = () => {
+    download.addEventListener('click', () => {
         const metadata = [project.value && 'Target project: '+project.value,
-            weight.value !== '' && 'Weight: '+weight.value,
             parent.checked && 'Parent epic: '+approvedSource].filter(Boolean).join('\n');
-        const url = URL.createObjectURL(new Blob(['# '+title.value+'\n\n'+(metadata ? metadata+'\n\n' : '')+body.value+'\n'], {type:'text/markdown'}));
-        const link = el('a');
-        link.href = url;
-        link.download = 'issue-'+(index+1)+'.md';
-        link.click();
-        setTimeout(() => URL.revokeObjectURL(url),30000);
-    };
+        const draft = readDraft(section);
+        if (metadata) draft.body = metadata+'\n\n'+draft.body;
+        downloadMarkdown(issuesToGitLabMarkdown([draft]).replace(/^## /,'# '),'issue-'+(index+1)+'.md');
+    });
     const actions = el('div',null,'draft-actions');
     actions.append(download,button);
     section.append(routing,parentLabel,titleLabel,bodyLabel,actions,out);
     return section;
 }
+
+function allDraftMarkdown() {
+    return issuesToGitLabMarkdown([...$('drafts').children].map(readDraft));
+}
+
+$('copy-drafts').addEventListener('click', async () => {
+    const markdown = allDraftMarkdown();
+    const fallback = $('draft-export-text');
+    fallback.hidden = true;
+    try {
+        await navigator.clipboard.writeText(markdown);
+        setStatus('Copied all drafts as GitLab Markdown.');
+    } catch {
+        if ($('draft-export-actions').hidden || allDraftMarkdown() !== markdown) return;
+        fallback.value = markdown;
+        fallback.hidden = false;
+        fallback.focus();
+        fallback.select();
+        setStatus('Could not copy automatically. Use your copy shortcut to copy the selected Markdown.');
+    }
+});
+$('download-drafts').addEventListener('click', () => downloadMarkdown(allDraftMarkdown(),'gitlab-issues.md'));
 
 $('review-tab').onclick = () => show('review');
 $('epic-tab').onclick = () => show('epic');
@@ -360,13 +409,15 @@ $('epic-form').onsubmit = event => {
     event.preventDefault();
     const requirements = value('requirements');
     const approvedSource = epicLabel;
-    if (!requirements || !context.size) { setStatus('Enter requirements and include at least one source file.'); return; }
+    if (!requirements) { setStatus('Enter requirements first.'); return; }
     return submit(event.currentTarget, async () => {
         setStatus(active.demo ? 'Preparing a demo draft…' : 'Waiting for '+active.inferenceOrigin+'…');
         const result = parseDrafts(await active.ask('epic',requirements,payload()));
         $('assessment').replaceChildren();
         message('assessment','Assessment',result.assessment);
         $('drafts').replaceChildren(...result.issues.map((issue,index) => draftCard(issue,index,approvedSource)));
+        $('draft-export-actions').hidden = result.issues.length === 0;
+        $('draft-export-text').hidden = true;
         setStatus(result.issues.length+' draft(s) prepared. Nothing was created in GitLab.');
     });
 };

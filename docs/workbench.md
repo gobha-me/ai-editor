@@ -10,6 +10,8 @@ The workbench is a static browser app. It does not execute repository code or ru
 - **GitLab default branch:** connect the review project and model, then choose source files. Reads use the pinned commit; reconnect to review a newer commit. The epic group is the first segment of the review project path: a review of `org/platform/service` loads epic `42` from `org`, not `org/platform`. Paste requirements if there is no epic to load. Choose the issue’s project within that same top-level group and enter a whole-number weight on each draft. No scale or units are assumed. Review the title, body, weight, destination and optional loaded parent before confirming. GitLab receives the weight and parent in the issue-create request. If the parent cannot be resolved, no issue is submitted. Check any returned verification warning in GitLab rather than retrying the issue.
 
 
+Paste requirements to draft up to 12 issues. Source files are optional. Review and edit the suggested weights, then use **Copy all as GitLab Markdown** or **Download all (.md)** to take the edited drafts to GitLab without a connection. Paste each issue’s body and any `/weight` quick action into its own GitLab issue.
+
 To review an excerpt, select a file and enter **From line** and **To line**, or use **Find function/table** and **Find** to fill the range from the first matching definition. Select **Include lines** to add the excerpt to model context with its original line numbers. Use **Include file** for whole-file context. Files and excerpts share the four-item limit, and you can remove either using its context chip.
 
 ## Intranet deployment

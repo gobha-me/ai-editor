@@ -80,6 +80,11 @@
                 <button class="primary">Draft issues</button>
             </form>
             <div id="assessment" class="messages" aria-live="polite"></div>
+            <div id="draft-export-actions" class="draft-actions" hidden>
+                <button id="copy-drafts" type="button">Copy all as GitLab Markdown</button>
+                <button id="download-drafts" type="button">Download all (.md)</button>
+            </div>
+            <textarea id="draft-export-text" aria-label="GitLab Markdown for manual copy" readonly hidden></textarea>
             <div id="drafts"></div>
         </section>
     </div>
