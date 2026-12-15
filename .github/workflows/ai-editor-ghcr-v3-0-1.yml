@@ -1,0 +1,44 @@
+name: Add AI Editor v3.0.1 registry tag
+on:
+  push:
+    branches: [dot/ai-editor-ghcr-v3-0-1]
+    paths: [.github/workflows/ai-editor-ghcr-v3-0-1.yml]
+permissions:
+  packages: write
+concurrency:
+  group: ai-editor-ghcr-v3-0-1
+  cancel-in-progress: false
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      IMAGE: ghcr.io/gobha-me/ai-editor
+      DIGEST: sha256:5aaebd29dcd88afab569f050d1ff80a086c4296d263612f3d7366aaf67b4ac22
+    steps:
+      - name: Alias the verified artifact without rebuilding
+        shell: bash
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          export DOCKER_CONFIG
+          DOCKER_CONFIG="$(mktemp -d)"
+          trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          unset GHCR_TOKEN
+          target="$IMAGE:v3.0.1"
+          if message=$(docker buildx imagetools inspect "$target" 2>&1); then
+            current=$(sed -n 's/^Digest:[[:space:]]*//p' <<<"$message" | head -1)
+            test "$current" = "$DIGEST"
+            exit 0
+          fi
+          case "$message" in
+            "ERROR: $target: not found") ;;
+            *) printf '%s\n' "$message" >&2; exit 1 ;;
+          esac
+          docker buildx imagetools create --dry-run --prefer-index=false "$IMAGE@$DIGEST" |
+            python3 -c 'import sys, hashlib; digest = "sha256:" + hashlib.sha256(sys.stdin.buffer.read().rstrip(b"\n")).hexdigest(); assert digest == sys.argv[1], digest' "$DIGEST"
+          docker buildx imagetools create --prefer-index=false --tag "$target" "$IMAGE@$DIGEST"
+          final=$(docker buildx imagetools inspect "$target" | sed -n 's/^Digest:[[:space:]]*//p' | head -1)
+          test "$final" = "$DIGEST"
