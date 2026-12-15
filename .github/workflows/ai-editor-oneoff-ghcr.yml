@@ -1,0 +1,156 @@
+name: One-off AI Editor GHCR candidate
+on:
+  push:
+    branches: ['dot/oneoff-ai-editor-epic-context-8992b61567e9']
+    paths: ['.github/workflows/ai-editor-oneoff-ghcr.yml']
+permissions: {}
+concurrency:
+  group: oneoff-ai-editor-epic-context-8992b61567e9
+  cancel-in-progress: false
+env:
+  REVIEWED_SHA: '8992b61567e982ecdf67691106badddb91b6f7d2'
+  IMAGE: ghcr.io/gobha-me/ai-editor
+  TAG: v3.0.1-epic-context-8992b61567e9
+  CANDIDATE_BRANCH: refs/heads/dot/oneoff-ai-editor-epic-context-8992b61567e9
+
+jobs:
+  build:
+    if: github.repository == 'gobha-me/ai-editor' && github.event_name == 'push' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      checks: read
+    steps:
+      - name: Check fixed target and exact-SHA hosted validation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == gobha-me/ai-editor && "$IMAGE" == ghcr.io/gobha-me/ai-editor ]]
+          [[ "$REVIEWED_SHA" =~ ^[a-f0-9]{40}$ ]]
+          short=${REVIEWED_SHA:0:12}
+          [[ "$TAG" == "v3.0.1-epic-context-$short" ]]
+          [[ "$GITHUB_REF" == "$CANDIDATE_BRANCH" && "$GITHUB_REF" == "refs/heads/dot/oneoff-ai-editor-epic-context-$short" ]]
+          for check in 'Node and policy' Browser Container; do
+            gh api --paginate --slurp \
+              "repos/gobha-me/ai-editor/commits/$REVIEWED_SHA/check-runs?filter=latest&per_page=100" \
+              | jq -e --arg sha "$REVIEWED_SHA" --arg check "$check" '
+                  [.[] | .check_runs[] |
+                    select(.app.slug == "github-actions" and .name == $check and .head_sha == $sha)]
+                  | sort_by(.id) | last | .conclusion == "success"' >/dev/null
+            printf 'Passed: %s on %s\n' "$check" "$REVIEWED_SHA"
+          done
+      - name: Check out only the reviewed source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.REVIEWED_SHA }}
+          persist-credentials: false
+      - name: Build amd64 from the exact git archive
+        run: |
+          set -euo pipefail
+          [[ "$(uname -m)" == x86_64 && "$(git rev-parse HEAD)" == "$REVIEWED_SHA" ]]
+          src=$(mktemp -d "$RUNNER_TEMP/ai-editor-src.XXXXXX")
+          git archive --format=tar "$REVIEWED_SHA" | tar -xf - -C "$src"
+          version=$(sed -n "s/^export const VERSION = '\([^']*\)'.*/\1/p" "$src/js/version.js")
+          [[ "$version" == 3.0.1 ]]
+          docker buildx build --platform linux/amd64 --load \
+            --build-arg VCS_REF="$REVIEWED_SHA" --build-arg VERSION="$version" \
+            -t "$IMAGE:$TAG" "$src"
+          test "$(docker image inspect -f '{{.Os}}/{{.Architecture}}' "$IMAGE:$TAG")" = linux/amd64
+      - name: Smoke root and subpath with no network egress
+        run: |
+          set -euo pipefail
+          c=
+          trap 'if [[ -n "$c" ]]; then docker rm -f "$c" >/dev/null; fi' EXIT
+          probe() {
+            local path=$1
+            for attempt in {1..15}; do
+              if docker exec "$c" wget -qO- "http://127.0.0.1:8000$path"; then return 0; fi
+              sleep 1
+            done
+            docker logs "$c" >&2
+            return 1
+          }
+          for base in / /epic-context; do
+            c=$(docker run --pull=never --network none -d -e "BASE_PATH=$base" "$IMAGE:$TAG")
+            prefix=${base%/}
+            probe "$prefix/" > "$RUNNER_TEMP/ai-editor-index.html"
+            test -s "$RUNNER_TEMP/ai-editor-index.html"
+            probe "$prefix/js/version.js" > "$RUNNER_TEMP/ai-editor-version.js"
+            grep -F "VERSION = '3.0.1'" "$RUNNER_TEMP/ai-editor-version.js"
+            probe "$prefix/vendor/purify.min.js" > "$RUNNER_TEMP/ai-editor-purify.js"
+            test -s "$RUNNER_TEMP/ai-editor-purify.js"
+            docker rm -f "$c" >/dev/null
+            c=
+          done
+          mkdir "$RUNNER_TEMP/candidate"
+          cd "$RUNNER_TEMP/candidate"
+          docker save -o image.tar "$IMAGE:$TAG"
+          sha256sum image.tar > image.tar.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: reviewed-ai-editor-candidate
+          path: ${{ runner.temp }}/candidate/
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  publish:
+    if: github.repository == 'gobha-me/ai-editor' && github.event_name == 'push' && github.run_attempt == 1
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      packages: write
+    steps:
+      - name: Load the exact artifact from this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$REVIEWED_SHA" =~ ^[a-f0-9]{40}$ && "$GITHUB_REPOSITORY" == gobha-me/ai-editor && "$IMAGE" == ghcr.io/gobha-me/ai-editor ]]
+          short=${REVIEWED_SHA:0:12}
+          [[ "$GITHUB_REF" == "$CANDIDATE_BRANCH" && "$GITHUB_REF" == "refs/heads/dot/oneoff-ai-editor-epic-context-$short" && "$TAG" == "v3.0.1-epic-context-$short" ]]
+          mkdir "$RUNNER_TEMP/candidate"
+          cd "$RUNNER_TEMP/candidate"
+          gh run download "$GITHUB_RUN_ID" --repo gobha-me/ai-editor --name reviewed-ai-editor-candidate
+          sha256sum --check image.tar.sha256
+          docker load -i image.tar
+          test "$(docker image inspect -f '{{.Os}}/{{.Architecture}}' "$IMAGE:$TAG")" = linux/amd64
+          test "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE:$TAG")" = "$REVIEWED_SHA"
+          test "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.source"}}' "$IMAGE:$TAG")" = https://github.com/gobha-me/ai-editor
+      - name: Publish one unused tag and verify its public digest
+        env:
+          GHCR_WRITE_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          export DOCKER_CONFIG
+          DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/ai-editor-docker.XXXXXX")
+          trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
+          h="$RUNNER_TEMP/ghcr-manifest.headers"
+          readonly accept='application/vnd.oci.image.manifest.v1+json, application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.v2+json, application/vnd.docker.distribution.manifest.list.v2+json'
+          # A short-lived anonymous token to check public visibility, not the write credential.
+          bearer=$(curl -fsS --max-time 15 --get https://ghcr.io/token \
+            --data-urlencode service=ghcr.io \
+            --data-urlencode scope=repository:gobha-me/ai-editor:pull | jq -er '.token // .access_token')
+          echo "::add-mask::$bearer"
+          head_manifest() {
+            curl -sS --head --max-time 15 -D "$h" -o /dev/null -w '%{http_code}' \
+              -H "Authorization: Bearer $bearer" -H "Accept: $accept" \
+              "https://ghcr.io/v2/gobha-me/ai-editor/manifests/$1"
+          }
+          printf '%s' "$GHCR_WRITE_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          unset GHCR_WRITE_TOKEN
+          status=$(head_manifest "$TAG")
+          [[ "$status" == 404 ]] || { echo "Refusing push: expected tag lookup HTTP 404, got $status"; exit 1; }
+          docker push "$IMAGE:$TAG" | tee "$RUNNER_TEMP/ai-editor-push.log"
+          pushed=$(sed -n 's/.*digest: \(sha256:[a-f0-9]\{64\}\).*/\1/p' "$RUNNER_TEMP/ai-editor-push.log" | tail -1)
+          [[ "$pushed" =~ ^sha256:[a-f0-9]{64}$ ]]
+          [[ "$(head_manifest "$TAG")" == 200 ]]
+          remote=$(awk 'tolower($1)=="docker-content-digest:" {gsub(/\r/,"",$2); print $2}' "$h")
+          [[ "$remote" == "$pushed" ]]
+          [[ "$(head_manifest "$pushed")" == 200 ]]
+          printf 'Source: %s\nPlatform: linux/amd64\nTag: %s:%s\nImmutable import: %s@%s\n' \
+            "$REVIEWED_SHA" "$IMAGE" "$TAG" "$IMAGE" "$pushed" | tee -a "$GITHUB_STEP_SUMMARY"
