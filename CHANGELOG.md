@@ -6,6 +6,14 @@ GitHub Releases page, and the offline Gitea collaboration archive.
 
 ## [Unreleased]
 
+## [3.0.1] - 2026-12-15
+
+### Fixed
+
+- Workbench Epic to issues: find relevant files in the selected GitLab project
+  at its pinned revision, review the evidence, and draft weighted issues from
+  requirements and bounded source excerpts instead of requirements alone.
+
 ## [3.0.0] - 2026-12-14
 
 Intranet revival. The app root is now the Workbench; the previous editor

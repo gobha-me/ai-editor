@@ -20,6 +20,24 @@ available as **Classic editor** (`classic.html`).
 
 More detail: [docs/workbench.md](docs/workbench.md), [docs/INTRANET.md](docs/INTRANET.md).
 
+### Source for issue drafts
+
+In a pinned GitLab workspace, **Load epic** starts the first of two calls to
+your configured model. It sends requirements and up to 96 eligible paths.
+Workbench reads bounded prefixes at the pinned commit and shows the selected
+files and numbered excerpts. **Find relevant files** reruns selection or
+starts it for pasted requirements. Expand each path to inspect the excerpt,
+remove individual choices, or **Clear evidence** to keep the next draft
+source-free. Use **Include file** or **Include lines** to add your own evidence.
+
+**Draft issues** makes the second call with the requirements and selected
+evidence. For fresh text with no selection, Draft can run both steps.
+Check **Use requirements only** before loading to skip lookup and send no
+source when drafting. Review keeps its manual selections when you load
+an epic. Local folders and samples use manual source only. See the
+[coverage limits and fallback behavior](docs/workbench.md#epic-evidence).
+Nothing is published without confirmation for each issue.
+
 ## Run it
 
 Container (amd64 and arm64):

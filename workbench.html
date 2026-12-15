@@ -70,6 +70,10 @@
         <section id="epic" class="pane task" aria-labelledby="epic-title" hidden>
             <p class="eyebrow">03 / PLAN</p><h2 id="epic-title">Issue drafts</h2>
             <p class="muted">Load a top-level group epic or paste requirements. Clear the epic reference to detach a loaded epic. Review each draft’s target project and weight before creating it.</p>
+            <div id="epic-source-options">
+                <p class="muted" id="epic-source-help"></p>
+                <label class="parent-choice"><input type="checkbox" id="epic-requirements-only">Use requirements only (skip lookup and send no source)</label>
+            </div>
             <form id="epic-load">
                 <label for="epic-ref">GitLab epic <span class="muted" id="epic-scope"></span></label>
                 <div class="input-row"><input id="epic-ref" maxlength="240" autocomplete="off" placeholder="42" required><button>Load epic</button></div>
@@ -77,6 +81,12 @@
             <form id="epic-form">
                 <label for="requirements">Requirements</label>
                 <textarea id="requirements" required maxlength="12000" rows="5" placeholder="Paste requirements or load them from GitLab."></textarea>
+                <div class="draft-actions" id="epic-actions" hidden>
+                    <button type="button" id="epic-find">Find relevant files</button>
+                    <button type="button" id="epic-clear">Clear evidence</button>
+                </div>
+                <p id="epic-evidence" aria-live="polite" class="muted"></p>
+                <ul id="epic-files" aria-label="Evidence for issue drafts"></ul>
                 <button class="primary">Draft issues</button>
             </form>
             <div id="assessment" class="messages" aria-live="polite"></div>
@@ -92,7 +102,7 @@
 </main>
 <dialog id="connections" aria-labelledby="connections-title">
     <form id="connect-form">
-        <header><p class="eyebrow">WORKSPACE SETUP</p><h2 id="connections-title">Connections</h2><p class="muted">Tokens stay in this tab’s memory. Source you mark goes to the model endpoint shown in the workbench.</p></header>
+        <header><p class="eyebrow">WORKSPACE SETUP</p><h2 id="connections-title">Connections</h2><p class="muted">Tokens stay in this tab’s memory. Loading a GitLab epic sends requirements and candidate paths to the configured model unless you choose requirements only. Drafting can send selected source excerpts. Review sends the source you include.</p></header>
         <label for="workspace-source">Source</label>
         <select id="workspace-source">
             <option value="gitlab">GitLab default branch</option>
