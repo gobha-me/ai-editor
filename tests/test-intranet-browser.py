@@ -17,6 +17,8 @@ root = Path(__file__).resolve().parent.parent
 site = Path(sys.argv[1]).resolve()
 commit = 'a' * 40
 requests = []
+release_rank = threading.Event()
+release_rank.set()
 
 
 class Fixture(BaseHTTPRequestHandler):
@@ -50,6 +52,13 @@ class Fixture(BaseHTTPRequestHandler):
             return self.respond(dict(name='trunk', protected=True, commit=dict(id=commit)))
         if url.path.endswith('/repository/tree') and parse_qs(url.query).get('ref') == [commit]:
             return self.respond([dict(path='src/example.js', name='example.js', type='blob', id='b' * 40)])
+        if self.path == f'/api/v4/projects/engineering%2Freview/repository/files/src%2Fexample.js/raw?ref={commit}':
+            self.send_response(200)
+            self.send_header('Access-Control-Allow-Origin', app_origin)
+            self.send_header('Content-Type', 'text/plain')
+            self.end_headers()
+            self.wfile.write(b'export const enabled = false;\n')
+            return
         if url.path.endswith('/repository/files/src%2Fexample.js') and parse_qs(url.query).get('ref') == [commit]:
             return self.respond(dict(file_name='example.js', file_path='src/example.js',
                                      content=base64.b64encode(b'export const enabled = false;\n').decode(),
@@ -76,6 +85,13 @@ class Fixture(BaseHTTPRequestHandler):
         assert body['model'] == 'fixture-model' and body['stream'] is False
         raw = body['messages'][-1]['content']
         payload = {'files':[{'content':raw}]} if raw.startswith('Review fixture: ') else json.loads(raw)
+        if 'paths' in payload:
+            assert payload == dict(requirements='Feature rollout\n\nEnable the fixture.', paths=['src/example.js'])
+            assert 'Private-Token' not in self.headers
+            assert len(body['messages']) == 2 and 'export const' not in json.dumps(body)
+            assert release_rank.wait(timeout=10), 'Timed out waiting for the lookup UI assertion'
+            reply = json.dumps(dict(paths=payload['paths']))
+            return self.respond(dict(choices=[dict(message=dict(role='assistant', content=reply), finish_reason='stop')]))
         assert payload['files']
         sources = '\n'.join(f['content'] for f in payload['files'])
         assert any(item in sources for item in ('export const enabled = false;', 'export async function retry', 'LOCAL_FIXTURE'))
@@ -83,6 +99,10 @@ class Fixture(BaseHTTPRequestHandler):
         assert 'Private-Token' not in self.headers
         reply = 'Fixture review response.'
         if 'Draft GitLab issues' in body['messages'][0]['content']:
+            assert payload['files'] == [dict(path='src/example.js', content='1: export const enabled = false;')]
+            assert payload['snapshot'] == commit and payload['grounding']['selection'] == 'model'
+            assert payload['operatorNotes'] == 'Keep tests in a separate issue.'
+            assert 'half a workday' in body['messages'][0]['content']
             reply = json.dumps(dict(assessment='Fixture code disables the feature.',
                                     issues=[dict(title='Enable the feature',body='Acceptance: enabled is true.')]))
         self.respond(dict(id='smoke', model='fixture-model',
@@ -227,10 +247,31 @@ try:
             expect(page.get_by_role('status')).to_contain_text('top-level group engineering')
             assert len(requests) == before
             page.get_by_label('GitLab epic').fill('12')
-            page.get_by_role('button',name='Load epic').click()
-            expect(page.get_by_label('Requirements',exact=True)).to_have_value('Feature rollout\n\nEnable the fixture.')
+            release_rank.clear()
+            try:
+                page.get_by_role('button',name='Load epic').click()
+                expect(page.get_by_label('Requirements',exact=True)).to_have_value('Feature rollout\n\nEnable the fixture.')
+                expect(page.locator('#epic-evidence')).to_contain_text('Selecting paths and checking pinned source')
+                expect(page.get_by_role('button',name='Draft issues')).to_be_disabled()
+                expect(page.get_by_text('One point = half a workday',exact=False)).to_be_visible()
+                page.locator('#epic-notes').fill('Keep tests in a separate issue.')
+            finally:
+                release_rank.set()
+            expect(page.locator('#epic-files summary')).to_contain_text('src/example.js · line 1')
+            raw_read = ('GET',f'/api/v4/projects/engineering%2Freview/repository/files/src%2Fexample.js/raw?ref={commit}')
+            model_call = ('POST','/v1/chat/completions')
+            assert requests[before:] == [('POST','/api/graphql'),model_call,raw_read]
+            page.locator('#epic-files summary').click()
+            expect(page.locator('#epic-files pre')).to_have_text('1: export const enabled = false;')
+            page.get_by_role('button',name='Clear evidence').click()
+            expect(page.locator('#epic-files summary')).to_have_count(0)
+            expect(page.locator('#epic-evidence')).to_contain_text('Evidence cleared')
+            assert requests[before:] == [('POST','/api/graphql'),model_call,raw_read]
+            page.get_by_role('button',name='Find relevant files').click()
+            expect(page.locator('#epic-files summary')).to_contain_text('src/example.js · line 1')
             page.get_by_role('button',name='Draft issues').click()
             expect(page.get_by_label('Issue 1 title')).to_have_value('Enable the feature')
+            assert requests[before:] == [('POST','/api/graphql'),model_call,raw_read,model_call,raw_read,model_call]
             publish = page.get_by_role('button',name='Create this issue')
             before = len(requests)
             publish.click()
@@ -238,6 +279,10 @@ try:
             assert len(requests) == before
             page.get_by_label('Weight (whole number)').fill('1.5')
             publish.click()
+            assert len(requests) == before
+            page.get_by_label('Weight (whole number)').fill('4')
+            publish.click()
+            expect(page.locator('#drafts output')).to_contain_text('Choose 1, 2, 3, 5, 8 or 13')
             assert len(requests) == before
             page.get_by_label('Weight (whole number)').fill('3')
             page.get_by_label('Target project').fill('another-org/project')

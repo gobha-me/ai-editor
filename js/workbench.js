@@ -1,5 +1,6 @@
-import {DEMO_REQUIREMENTS, demoWorkbench, openLiveWorkbench, parseDrafts, connectSampleModel, localWorkbench, issueWeight, projectInGroup, issuesToGitLabMarkdown} from './workbench-services.js';
+import {DEMO_REQUIREMENTS, demoWorkbench, openLiveWorkbench, parseEpicDrafts, connectSampleModel, localWorkbench, epicIssueWeight, projectInGroup, issuesToGitLabMarkdown} from './workbench-services.js';
 import {findBlock, sliceLines} from './workbench-excerpt.js';
+import {scanEpicSources} from './workbench-epic.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, text, className) => {
@@ -16,7 +17,14 @@ let active = demoWorkbench;
 let files = [], selected = null, selectedContent = '', fileRequest = 0, busy = false;
 let conversation = [], epicLabel = '', contextVersion = 0;
 function resetHistory() { conversation = []; ++contextVersion; }
+// Until the first GitLab epic or lookup, pasted requirements can reuse the
+// workspace's manual selection. Once scoped, even detaching stays isolated.
 const context = new Map();
+let epicContext = null, coverage = null, cleared = false, epicVersion = 0;
+let epicTab = false, lastRequirements = '', lastRef = '', notesVersion = 0, drafting = false;
+const epicSources = () => epicContext ?? context;
+const sourceTarget = () => epicTab ? epicSources() : context;
+const requirementsOnly = () => !active.demo && !!$('epic-requirements-only').checked;
 const setStatus = message => { $('status').textContent = message; };
 
 function message(target, from, text, css = '') {
@@ -28,6 +36,8 @@ function message(target, from, text, css = '') {
 
 function show(which) {
     const review = which === 'review';
+    epicTab = !review;
+    drawContext();
     $('review').hidden = !review;
     $('epic').hidden = review;
     $('review-tab').setAttribute('aria-pressed', String(review));
@@ -53,20 +63,29 @@ function drawFiles() {
 }
 
 function drawContext() {
-    const included = context.has(selected);
+    const target = sourceTarget();
+    const included = target.has(selected);
+    if (!active.demo) {
+        $('source-help').textContent = target === epicContext
+            ? 'Include files or lines in this Epic only. Review keeps its own selection.'
+            : 'Include files or lines for Review'+(epicContext ? '' : ' and pasted requirements')+'. Review sends these and recent turns to '+active.inferenceOrigin+'.';
+    }
     $('include-file').textContent = included ? 'Included ✓' : 'Include file';
     $('include-file').setAttribute('aria-pressed', String(included));
     $('include-file').disabled = !selected || !selectedContent;
     $('excerpt-controls').disabled = !selected || !selectedContent;
-    $('included-files').replaceChildren(...[...context.keys()].map(path => {
+    // Scoped selections have their own removal controls beside Draft issues.
+    const paths = target === context ? [...context.keys()] : [];
+    $('included-files').replaceChildren(...paths.map(path => {
         const li = el('li');
         const button = el('button', path+' ×');
         button.type = 'button';
         button.setAttribute('aria-label','Remove '+path+' from model context');
-        button.addEventListener('click', () => { context.delete(path); resetHistory(); drawContext(); });
+        button.addEventListener('click', () => removeContext(context, path));
         li.append(button);
         return li;
     }));
+    drawEvidence();
 }
 
 function clearExcerptFields() {
@@ -114,9 +133,14 @@ function resetState(service, listing) {
     $('snapshot-meta').title = active.sha || '';
     $('epic-load').hidden = !active.epic;
     $('epic-scope').textContent = active.rootGroup ? '· '+active.rootGroup+' · enter epic number' : '';
-    $('source-help').textContent = active.demo
-        ? 'Review the sample or change which files are included. Demo replies never leave your browser.'
-        : 'Only included files, excerpts, and recent review turns go to ' + active.inferenceOrigin + '.';
+    $('source-help').textContent = 'Review the sample or change which files are included. Demo replies never leave your browser.';
+    $('epic-source-options').hidden = active.demo;
+    $('epic-actions').hidden = active.kind !== 'gitlab';
+    $('epic-source-help').textContent = active.kind === 'gitlab'
+        ? active.project+' · branch '+active.branch+' · commit '+active.sha.slice(0,12)+' · '+active.model+' at '+active.endpoint+
+          '\nLoad epic and Find relevant files replace Epic evidence and send requirements and up to 96 candidate paths to this model. Workbench checks the first 12 KiB of up to 8 pinned files.'+
+          '\nDraft issues sends selected source, including up to 4 automatic excerpts of 2 KiB each. Fresh requirements without a selection trigger lookup unless you cleared evidence.'
+        : 'Drafts send only the source you include to '+active.inferenceOrigin+'. Automatic lookup is off.';
     $('filter').value = '';
     $('question').value = '';
     $('requirements').value = ['demo','sample'].includes(active.kind) ? DEMO_REQUIREMENTS : '';
@@ -124,40 +148,66 @@ function resetState(service, listing) {
     $('file-name').textContent = '';
     $('code').textContent = 'Choose a file from the snapshot.';
     $('messages').replaceChildren();
-    $('assessment').replaceChildren();
-    $('drafts').replaceChildren();
-    $('draft-export-actions').hidden = $('draft-export-text').hidden = true;
+    $('epic-notes').value = '';
+    resetEpic(false);
     message('messages','Ready',active.demo ? 'Try a review with the included retry example. Demo answers are scripted and no GitLab writes are available.' : 'Choose source files, then ask for a second opinion. Code goes to '+active.inferenceOrigin+'.','empty');
     drawFiles();
     drawContext();
     setStatus(active.demo ? 'Demo data stays in this browser.' : 'Model: '+active.model+' · '+active.inferenceOrigin+' · tokens are not saved');
 }
 
-function payload() {
-    return [...context].map(([path,{content,start}]) => ({
-        path,
-        content:content.split(/\r\n|\n|\r/).map((line,i) => `${start+i}: ${line}`).join('\n')
-    }));
+function numbered(content, start = 1) {
+    return content.split(/\r\n|\n|\r/).map((line,i) => `${start+i}: ${line}`).join('\n');
+}
+
+function payload(target = context) {
+    return [...target].map(([path,{content}]) => ({path, content}));
+}
+
+function contextChanged(target) {
+    if (target === context) resetHistory();
+    if (target === epicSources()) {
+        ++epicVersion;
+        if (busy) setStatus('Selection changed. Review the evidence before drafting.');
+    }
+    drawContext();
+}
+
+function removeContext(target, path) {
+    if (!target.delete(path)) return;
+    if (target === epicSources() && !target.size) {
+        coverage = null;
+        cleared = true;
+    }
+    contextChanged(target);
 }
 
 function includeContext(path, content, start = 1) {
-    if (!context.has(path) && context.size >= MAX_INCLUDED) {
+    const target = sourceTarget();
+    if (!target.has(path) && target.size >= MAX_INCLUDED) {
         setStatus('Include up to '+MAX_INCLUDED+' files or excerpts per request.');
         return;
     }
-    context.set(path,{content,start});
-    resetHistory();
-    drawContext();
+    target.set(path,{content:numbered(content, start)});
+    contextChanged(target);
 }
-async function submit(form, work) {
+function updateEpicButtons() {
+    $('epic-find').disabled = busy || requirementsOnly();
+    $('epic-form').querySelector('button:not([type=button])').disabled = busy;
+    $('epic-load').querySelector('button:not([type=button])').disabled = busy;
+}
+
+async function submit(form, work, isDraft = false) {
     if (busy) return;
     busy = true;
+    drafting = isDraft;
     const button = form.querySelector('button:not([type=button])');
     button.disabled = true;
     $('connect').disabled = true;
+    updateEpicButtons();
     try { await work(); }
     catch (e) { setStatus(e.message || 'The operation failed.'); }
-    finally { busy = false; button.disabled = false; $('connect').disabled = false; }
+    finally { busy = false; drafting = false; button.disabled = false; $('connect').disabled = false; updateEpicButtons(); }
 }
 
 function downloadMarkdown(markdown, filename) {
@@ -173,7 +223,7 @@ function readDraft(card) {
     return {
         title:card.querySelector('[name="title"]').value,
         body:card.querySelector('[name="body"]').value,
-        weight:card.querySelector('[name="weight"]').value
+        weight:epicIssueWeight(card.querySelector('[name="weight"]').value)
     };
 }
 
@@ -200,8 +250,8 @@ function draftCard(issue, index, approvedSource) {
     const weightLabel = el('label','Weight (whole number)');
     weight.type = 'number';
     weight.name = 'weight';
-    weight.min = '0'; weight.step = '1';
-    weight.max = String(active.publish ? 2147483647 : Number.MAX_SAFE_INTEGER);
+    weight.min = '1'; weight.step = '1';
+    weight.max = '13';
     weight.value = issue.weight ?? '';
     weightLabel.append(weight);
     const parent = el('input');
@@ -212,11 +262,14 @@ function draftCard(issue, index, approvedSource) {
     parentLabel.hidden = !approvedSource || !active.publish;
     const routing = el('div',null,'draft-routing');
     const weightField = el('div');
-    weightField.append(weightLabel);
+    const sizing = el('p', issue.weight_warning || 'Choose 1, 2, 3, 5, 8 or 13. One point = half a workday.', 'weight-guidance');
+    sizing.id = 'draft-weight-guidance-'+index;
+    weight.setAttribute('aria-describedby',sizing.id);
+    weightField.append(weightLabel,sizing);
     if (issue.weight_rationale) {
         const rationale = el('p',issue.weight_rationale,'muted weight-rationale');
         rationale.id = 'draft-weight-rationale-'+index;
-        weight.setAttribute('aria-describedby',rationale.id);
+        weight.setAttribute('aria-describedby',sizing.id+' '+rationale.id);
         weightField.append(rationale);
     }
     routing.append(projectLabel,weightField);
@@ -225,6 +278,18 @@ function draftCard(issue, index, approvedSource) {
     button.disabled = !active.publish;
     const out = el('output');
     const service = active;
+    const validateWeight = () => {
+        try { epicIssueWeight(weight.value); weight.setAttribute('aria-invalid','false'); }
+        catch { weight.setAttribute('aria-invalid','true'); }
+        $('draft-export-text').value = '';
+        $('draft-export-text').hidden = true;
+    };
+    validateWeight();
+    weight.addEventListener('input',validateWeight);
+    for (const field of [title, body]) field.addEventListener('input', () => {
+        $('draft-export-text').value = '';
+        $('draft-export-text').hidden = true;
+    });
     button.addEventListener('click', async () => {
         if (busy || service !== active) return;
         if (!title.value.trim() || !body.value.trim()) { out.textContent = 'Title and body are required.'; return; }
@@ -232,7 +297,7 @@ function draftCard(issue, index, approvedSource) {
         try {
             approved = {title:title.value,body:body.value,
                 project:projectInGroup(project.value,service.rootGroup),
-                weight:issueWeight(weight.value),parentRef:parent.checked ? approvedSource : ''};
+                weight:epicIssueWeight(weight.value),parentRef:parent.checked ? approvedSource : ''};
         } catch (error) { out.textContent = error.message; return; }
         if (!window.confirm(`Create exactly one issue in ${approved.project} at ${service.gitOrigin}?\nWeight: ${approved.weight}\nParent epic: ${approved.parentRef || 'none'}\n\n${approved.title}\n\n${approved.body}`)) return;
         busy = true;
@@ -263,7 +328,9 @@ function draftCard(issue, index, approvedSource) {
     download.addEventListener('click', () => {
         const metadata = [project.value && 'Target project: '+project.value,
             parent.checked && 'Parent epic: '+approvedSource].filter(Boolean).join('\n');
-        const draft = readDraft(section);
+        let draft;
+        try { draft = readDraft(section); }
+        catch (error) { out.textContent = error.message; return; }
         if (metadata) draft.body = metadata+'\n\n'+draft.body;
         downloadMarkdown(issuesToGitLabMarkdown([draft]).replace(/^## /,'# '),'issue-'+(index+1)+'.md');
     });
@@ -278,14 +345,18 @@ function allDraftMarkdown() {
 }
 
 $('copy-drafts').addEventListener('click', async () => {
-    const markdown = allDraftMarkdown();
     const fallback = $('draft-export-text');
     fallback.hidden = true;
+    fallback.value = '';
+    let markdown;
+    try { markdown = allDraftMarkdown(); }
+    catch (error) { setStatus(error.message); return; }
     try {
         await navigator.clipboard.writeText(markdown);
         setStatus('Copied all drafts as GitLab Markdown.');
     } catch {
-        if ($('draft-export-actions').hidden || allDraftMarkdown() !== markdown) return;
+        try { if ($('draft-export-actions').hidden || allDraftMarkdown() !== markdown) return; }
+        catch { return; }
         fallback.value = markdown;
         fallback.hidden = false;
         fallback.focus();
@@ -293,14 +364,17 @@ $('copy-drafts').addEventListener('click', async () => {
         setStatus('Could not copy automatically. Use your copy shortcut to copy the selected Markdown.');
     }
 });
-$('download-drafts').addEventListener('click', () => downloadMarkdown(allDraftMarkdown(),'gitlab-issues.md'));
+$('download-drafts').addEventListener('click', () => {
+    try { downloadMarkdown(allDraftMarkdown(),'gitlab-issues.md'); }
+    catch (error) { setStatus(error.message); }
+});
 
 $('review-tab').onclick = () => show('review');
 $('epic-tab').onclick = () => show('epic');
 $('filter').oninput = drawFiles;
 $('include-file').onclick = () => {
     if (!selected || !selectedContent) return;
-    if (context.delete(selected)) { resetHistory(); drawContext(); }
+    if (sourceTarget().has(selected)) removeContext(sourceTarget(), selected);
     else includeContext(selected,selectedContent.slice(0,MAX_SOURCE));
 };
 $('find-block').onclick = () => {
@@ -346,9 +420,9 @@ async function openWorkspace(next) {
     resetState(next,await next.listFiles());
     if (['demo','sample'].includes(next.kind)) {
         await read('src/retry.js');
-        context.set('src/retry.js',{content:selectedContent.slice(0,MAX_SOURCE),start:1});
+        context.set('src/retry.js',{content:numbered(selectedContent.slice(0,MAX_SOURCE))});
         const test = await next.readFile('tests/retry.test.js');
-        context.set('tests/retry.test.js',{content:test.content,start:1});
+        context.set('tests/retry.test.js',{content:numbered(test.content)});
         drawContext();
     }
 }
@@ -394,39 +468,191 @@ $('review-form').onsubmit = event => {
         setStatus('Review returned. No changes were made in GitLab.');
     });
 };
-$('epic-ref').addEventListener('input', () => {
-    if (!value('epic-ref')) {
-        epicLabel = '';
-        setStatus('Epic detached. The requirements text is ready to edit.');
+
+function resetEvidence(scoped, suppressLookup = false) {
+    ++epicVersion;
+    epicContext = scoped ? new Map() : null;
+    coverage = null;
+    cleared = suppressLookup;
+    lastRequirements = value('requirements');
+    lastRef = value('epic-ref');
+}
+
+function resetEpic(scoped, suppressLookup = false) {
+    resetEvidence(scoped, suppressLookup);
+    $('assessment').replaceChildren();
+    $('drafts').replaceChildren();
+    $('draft-export-actions').hidden = $('draft-export-text').hidden = true;
+    $('draft-export-text').value = '';
+}
+
+function evidenceSummary() {
+    if (requirementsOnly()) return 'Requirements only by choice. No lookup or source will be sent.';
+    const count = epicSources().size;
+    if (!coverage) {
+        if (count) return count+' manually included · partial coverage.';
+        if (cleared) return 'Evidence cleared. Draft will use requirements only until you add source or find relevant files.';
+        return active.kind === 'gitlab' ? 'No evidence selected. Find relevant files to preview before drafting.' : 'No source included.';
     }
+    const {scanned, attempted, eligible, shortlisted, selection, status} = coverage;
+    let summary = 'Partial coverage · '+shortlisted+' paths shortlisted. Read prefixes of '+scanned+' of '+eligible+' eligible files.';
+    if (coverage.fallback) summary += ' Model selection failed. Used deterministic fallback requiring path and content matches.';
+    if (selection === 'denied') summary += ' Access denied.';
+    else if (selection === 'model') summary += ' Model selection.';
+    if (status === 'unavailable') summary += ' Source unavailable.';
+    else if (attempted > scanned) summary += ' Could not read '+(attempted-scanned)+' file(s).';
+    if (!count) summary += ' No usable excerpts. Draft will use requirements only.';
+    return summary+' This partial check cannot rule out existing work.';
+}
+
+function drawEvidence() {
+    const only = requirementsOnly();
+    $('epic-evidence').textContent = active.demo ? '' : evidenceSummary();
+    const items = [];
+    if (!only && !active.demo) {
+        for (const [path,{content, kind}] of epicSources()) {
+            const start = parseInt(content,10);
+            const end = start + content.split('\n').length - 1;
+            const range = start === end ? 'line '+start : 'lines '+start+'–'+end;
+            const provenance = kind === 'opening' ? 'model pick · opening only, no term match'
+                : kind === 'match' ? coverage.selection+' · matching lines' : 'manual';
+            const li = el('li');
+            const details = el('details');
+            details.append(el('summary',path+' · '+range+' · '+provenance),el('pre',content));
+            const remove = el('button','Remove');
+            remove.type = 'button';
+            remove.setAttribute('aria-label','Remove '+path+' from issue drafts');
+            remove.onclick = () => {
+                if (!epicContext && active.kind === 'gitlab') epicContext = new Map(context);
+                removeContext(epicSources(),path);
+            };
+            li.append(details,remove);
+            items.push(li);
+        }
+    }
+    $('epic-files').replaceChildren(...items);
+}
+
+// Guard each async boundary, including the gap between ranking and raw reads.
+function currentRequest(forDraft = false) {
+    const version = epicVersion, service = active, ref = value('epic-ref');
+    const requirements = value('requirements'), only = requirementsOnly();
+    const notes = $('epic-notes').value, revision = notesVersion;
+    return () => version === epicVersion && service === active && ref === value('epic-ref') &&
+        requirements === value('requirements') && only === requirementsOnly() &&
+        (!forDraft || (revision === notesVersion && notes === $('epic-notes').value));
+}
+
+function syncEpicInputs() {
+    const detached = lastRef !== value('epic-ref');
+    if (!detached && lastRequirements === value('requirements')) return;
+    if (detached) { epicLabel = ''; $('epic-notes').value = ''; }
+    resetEpic(!!epicContext, cleared);
+    drawContext();
+    setStatus(detached ? 'Epic detached. Load an epic or edit the requirements.'
+        : 'Requirements changed. Review the evidence before drafting.');
+}
+
+$('epic-notes').addEventListener('input', () => {
+    // Also invalidate a pending Draft if notes change and then change back.
+    ++notesVersion;
+    if (drafting) setStatus('Draft instructions changed. Submit Draft again to use the current notes.');
 });
+$('requirements').addEventListener('input', syncEpicInputs);
+$('epic-ref').addEventListener('input', syncEpicInputs);
+$('epic-requirements-only').onchange = () => {
+    ++epicVersion;
+    if (busy) setStatus('Source preference changed. Check the evidence before drafting.');
+    updateEpicButtons();
+    drawEvidence();
+};
+$('epic-clear').onclick = () => {
+    syncEpicInputs();
+    resetEvidence(true, true);
+    drawContext();
+    setStatus('Epic evidence cleared. Review selection unchanged.');
+};
+
+async function findEvidence(forDraft = false) {
+    const service = active;
+    const requirements = value('requirements');
+    if (!requirements || requirementsOnly() || service.kind !== 'gitlab') return false;
+    resetEvidence(true);
+    const current = currentRequest(forDraft);
+    drawContext();
+    $('epic-evidence').textContent = 'Selecting paths and checking pinned source…';
+    const result = await scanEpicSources(files, requirements, path => {
+        if (!current()) throw new Error('Selection changed.');
+        return service.readPrefix(path);
+    }, service.selectPaths);
+    if (!current()) {
+        drawEvidence();
+        return false;
+    }
+    coverage = result.grounding;
+    for (const {path, content, kind} of result.files) epicContext.set(path,{content, kind});
+    drawContext();
+    return true;
+}
+
 $('epic-load').onsubmit = event => {
     event.preventDefault();
     const ref = value('epic-ref');
     return submit(event.currentTarget, async () => {
+        epicLabel = '';
+        $('epic-notes').value = '';
+        resetEpic(active.kind === 'gitlab');
+        drawContext();
+        setStatus('Loading epic…');
+        const current = currentRequest();
         const epic = await active.epic(ref);
-        if (value('epic-ref') !== ref) return;
+        if (!current()) return;
         epicLabel = epic.ref;
         $('requirements').value = (epic.title+'\n\n'+epic.description).slice(0,12000);
-        setStatus('Loaded '+epic.ref+'. Review the requirements before asking for drafts.');
+        lastRequirements = value('requirements');
+        setStatus('Loaded '+epic.ref+'. Review the requirements and evidence before drafting.');
+        if (!requirementsOnly() && active.kind === 'gitlab') await findEvidence();
+    });
+};
+
+$('epic-find').onclick = () => {
+    if (!value('requirements')) { setStatus('Enter requirements first.'); return; }
+    return submit($('epic-form'), async () => {
+        syncEpicInputs();
+        if (await findEvidence()) setStatus('Lookup complete. Review the evidence before drafting.');
     });
 };
 
 $('epic-form').onsubmit = event => {
     event.preventDefault();
     const requirements = value('requirements');
-    const approvedSource = epicLabel;
     if (!requirements) { setStatus('Enter requirements first.'); return; }
     return submit(event.currentTarget, async () => {
-        setStatus(active.demo ? 'Preparing a demo draft…' : 'Waiting for '+active.inferenceOrigin+'…');
-        const result = parseDrafts(await active.ask('epic',requirements,payload()));
+        syncEpicInputs();
+        const service = active;
+        const only = requirementsOnly();
+        const notes = $('epic-notes').value;
+        if (notes.length > 2000) { setStatus('Draft instructions must be at most 2,000 characters.'); return; }
+        if (!only && !epicSources().size && !cleared && !coverage && service.kind === 'gitlab') {
+            if (!await findEvidence(true)) return;
+        }
+        const current = currentRequest(true);
+        const approvedSource = epicLabel;
+        const sources = only ? [] : payload(epicSources());
+        const grounding = only || (cleared && !sources.length) ? {status:'requirements_only'}
+            : coverage ? {...coverage, included:[...epicSources().values()].map(item => item.kind || 'manual')} : undefined;
+        drawEvidence();
+        setStatus(service.demo ? 'Preparing a demo draft…' : 'Waiting for '+service.inferenceOrigin+'…');
+        const reply = await service.ask('epic',requirements,sources,[],grounding,notes);
+        if (!current()) return;
+        const result = parseEpicDrafts(reply);
         $('assessment').replaceChildren();
         message('assessment','Assessment',result.assessment);
         $('drafts').replaceChildren(...result.issues.map((issue,index) => draftCard(issue,index,approvedSource)));
         $('draft-export-actions').hidden = result.issues.length === 0;
         $('draft-export-text').hidden = true;
         setStatus(result.issues.length+' draft(s) prepared. Nothing was created in GitLab.');
-    });
+    },true);
 };
 try {
     await openWorkspace(active);
