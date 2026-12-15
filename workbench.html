@@ -81,6 +81,10 @@
             <form id="epic-form">
                 <label for="requirements">Requirements</label>
                 <textarea id="requirements" required maxlength="12000" rows="5" placeholder="Paste requirements or load them from GitLab."></textarea>
+                <p class="muted" id="epic-weight-help">Use whole Fibonacci weights 1, 2, 3, 5, 8, 13 only. One point = half a workday (2 = one workday; 13 = 6½ workdays maximum). Work over 13 points must be split into meaningful dependent issues, never capped or minimized. Review and size each issue before creating or exporting.</p>
+                <label for="epic-notes">Draft instructions / notes (optional)</label>
+                <textarea id="epic-notes" maxlength="2000" rows="3" aria-describedby="epic-notes-help" placeholder="For example: separate testing into dependent issues."></textarea>
+                <p class="muted" id="epic-notes-help">Up to 2,000 characters, for this Epic in this tab only. Sent separately to Draft only, never to file ranking or Review; not saved. Drafting guidance cannot change sizing, scope, evidence rules or authorize writes.</p>
                 <div class="draft-actions" id="epic-actions" hidden>
                     <button type="button" id="epic-find">Find relevant files</button>
                     <button type="button" id="epic-clear">Clear evidence</button>

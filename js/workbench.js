@@ -1,4 +1,4 @@
-import {DEMO_REQUIREMENTS, demoWorkbench, openLiveWorkbench, parseDrafts, connectSampleModel, localWorkbench, issueWeight, projectInGroup, issuesToGitLabMarkdown} from './workbench-services.js';
+import {DEMO_REQUIREMENTS, demoWorkbench, openLiveWorkbench, parseEpicDrafts, connectSampleModel, localWorkbench, epicIssueWeight, projectInGroup, issuesToGitLabMarkdown} from './workbench-services.js';
 import {findBlock, sliceLines} from './workbench-excerpt.js';
 import {scanEpicSources} from './workbench-epic.js';
 
@@ -21,7 +21,7 @@ function resetHistory() { conversation = []; ++contextVersion; }
 // workspace's manual selection. Once scoped, even detaching stays isolated.
 const context = new Map();
 let epicContext = null, coverage = null, cleared = false, epicVersion = 0;
-let epicTab = false, lastRequirements = '', lastRef = '';
+let epicTab = false, lastRequirements = '', lastRef = '', notesVersion = 0, drafting = false;
 const epicSources = () => epicContext ?? context;
 const sourceTarget = () => epicTab ? epicSources() : context;
 const requirementsOnly = () => !active.demo && !!$('epic-requirements-only').checked;
@@ -148,6 +148,7 @@ function resetState(service, listing) {
     $('file-name').textContent = '';
     $('code').textContent = 'Choose a file from the snapshot.';
     $('messages').replaceChildren();
+    $('epic-notes').value = '';
     resetEpic(false);
     message('messages','Ready',active.demo ? 'Try a review with the included retry example. Demo answers are scripted and no GitLab writes are available.' : 'Choose source files, then ask for a second opinion. Code goes to '+active.inferenceOrigin+'.','empty');
     drawFiles();
@@ -196,16 +197,17 @@ function updateEpicButtons() {
     $('epic-load').querySelector('button:not([type=button])').disabled = busy;
 }
 
-async function submit(form, work) {
+async function submit(form, work, isDraft = false) {
     if (busy) return;
     busy = true;
+    drafting = isDraft;
     const button = form.querySelector('button:not([type=button])');
     button.disabled = true;
     $('connect').disabled = true;
     updateEpicButtons();
     try { await work(); }
     catch (e) { setStatus(e.message || 'The operation failed.'); }
-    finally { busy = false; button.disabled = false; $('connect').disabled = false; updateEpicButtons(); }
+    finally { busy = false; drafting = false; button.disabled = false; $('connect').disabled = false; updateEpicButtons(); }
 }
 
 function downloadMarkdown(markdown, filename) {
@@ -221,7 +223,7 @@ function readDraft(card) {
     return {
         title:card.querySelector('[name="title"]').value,
         body:card.querySelector('[name="body"]').value,
-        weight:card.querySelector('[name="weight"]').value
+        weight:epicIssueWeight(card.querySelector('[name="weight"]').value)
     };
 }
 
@@ -248,8 +250,8 @@ function draftCard(issue, index, approvedSource) {
     const weightLabel = el('label','Weight (whole number)');
     weight.type = 'number';
     weight.name = 'weight';
-    weight.min = '0'; weight.step = '1';
-    weight.max = String(active.publish ? 2147483647 : Number.MAX_SAFE_INTEGER);
+    weight.min = '1'; weight.step = '1';
+    weight.max = '13';
     weight.value = issue.weight ?? '';
     weightLabel.append(weight);
     const parent = el('input');
@@ -260,11 +262,14 @@ function draftCard(issue, index, approvedSource) {
     parentLabel.hidden = !approvedSource || !active.publish;
     const routing = el('div',null,'draft-routing');
     const weightField = el('div');
-    weightField.append(weightLabel);
+    const sizing = el('p', issue.weight_warning || 'Choose 1, 2, 3, 5, 8 or 13. One point = half a workday.', 'weight-guidance');
+    sizing.id = 'draft-weight-guidance-'+index;
+    weight.setAttribute('aria-describedby',sizing.id);
+    weightField.append(weightLabel,sizing);
     if (issue.weight_rationale) {
         const rationale = el('p',issue.weight_rationale,'muted weight-rationale');
         rationale.id = 'draft-weight-rationale-'+index;
-        weight.setAttribute('aria-describedby',rationale.id);
+        weight.setAttribute('aria-describedby',sizing.id+' '+rationale.id);
         weightField.append(rationale);
     }
     routing.append(projectLabel,weightField);
@@ -273,6 +278,18 @@ function draftCard(issue, index, approvedSource) {
     button.disabled = !active.publish;
     const out = el('output');
     const service = active;
+    const validateWeight = () => {
+        try { epicIssueWeight(weight.value); weight.setAttribute('aria-invalid','false'); }
+        catch { weight.setAttribute('aria-invalid','true'); }
+        $('draft-export-text').value = '';
+        $('draft-export-text').hidden = true;
+    };
+    validateWeight();
+    weight.addEventListener('input',validateWeight);
+    for (const field of [title, body]) field.addEventListener('input', () => {
+        $('draft-export-text').value = '';
+        $('draft-export-text').hidden = true;
+    });
     button.addEventListener('click', async () => {
         if (busy || service !== active) return;
         if (!title.value.trim() || !body.value.trim()) { out.textContent = 'Title and body are required.'; return; }
@@ -280,7 +297,7 @@ function draftCard(issue, index, approvedSource) {
         try {
             approved = {title:title.value,body:body.value,
                 project:projectInGroup(project.value,service.rootGroup),
-                weight:issueWeight(weight.value),parentRef:parent.checked ? approvedSource : ''};
+                weight:epicIssueWeight(weight.value),parentRef:parent.checked ? approvedSource : ''};
         } catch (error) { out.textContent = error.message; return; }
         if (!window.confirm(`Create exactly one issue in ${approved.project} at ${service.gitOrigin}?\nWeight: ${approved.weight}\nParent epic: ${approved.parentRef || 'none'}\n\n${approved.title}\n\n${approved.body}`)) return;
         busy = true;
@@ -311,7 +328,9 @@ function draftCard(issue, index, approvedSource) {
     download.addEventListener('click', () => {
         const metadata = [project.value && 'Target project: '+project.value,
             parent.checked && 'Parent epic: '+approvedSource].filter(Boolean).join('\n');
-        const draft = readDraft(section);
+        let draft;
+        try { draft = readDraft(section); }
+        catch (error) { out.textContent = error.message; return; }
         if (metadata) draft.body = metadata+'\n\n'+draft.body;
         downloadMarkdown(issuesToGitLabMarkdown([draft]).replace(/^## /,'# '),'issue-'+(index+1)+'.md');
     });
@@ -326,14 +345,18 @@ function allDraftMarkdown() {
 }
 
 $('copy-drafts').addEventListener('click', async () => {
-    const markdown = allDraftMarkdown();
     const fallback = $('draft-export-text');
     fallback.hidden = true;
+    fallback.value = '';
+    let markdown;
+    try { markdown = allDraftMarkdown(); }
+    catch (error) { setStatus(error.message); return; }
     try {
         await navigator.clipboard.writeText(markdown);
         setStatus('Copied all drafts as GitLab Markdown.');
     } catch {
-        if ($('draft-export-actions').hidden || allDraftMarkdown() !== markdown) return;
+        try { if ($('draft-export-actions').hidden || allDraftMarkdown() !== markdown) return; }
+        catch { return; }
         fallback.value = markdown;
         fallback.hidden = false;
         fallback.focus();
@@ -341,7 +364,10 @@ $('copy-drafts').addEventListener('click', async () => {
         setStatus('Could not copy automatically. Use your copy shortcut to copy the selected Markdown.');
     }
 });
-$('download-drafts').addEventListener('click', () => downloadMarkdown(allDraftMarkdown(),'gitlab-issues.md'));
+$('download-drafts').addEventListener('click', () => {
+    try { downloadMarkdown(allDraftMarkdown(),'gitlab-issues.md'); }
+    catch (error) { setStatus(error.message); }
+});
 
 $('review-tab').onclick = () => show('review');
 $('epic-tab').onclick = () => show('epic');
@@ -508,23 +534,30 @@ function drawEvidence() {
 }
 
 // Guard each async boundary, including the gap between ranking and raw reads.
-function currentRequest() {
+function currentRequest(forDraft = false) {
     const version = epicVersion, service = active, ref = value('epic-ref');
     const requirements = value('requirements'), only = requirementsOnly();
+    const notes = $('epic-notes').value, revision = notesVersion;
     return () => version === epicVersion && service === active && ref === value('epic-ref') &&
-        requirements === value('requirements') && only === requirementsOnly();
+        requirements === value('requirements') && only === requirementsOnly() &&
+        (!forDraft || (revision === notesVersion && notes === $('epic-notes').value));
 }
 
 function syncEpicInputs() {
     const detached = lastRef !== value('epic-ref');
     if (!detached && lastRequirements === value('requirements')) return;
-    if (detached) epicLabel = '';
+    if (detached) { epicLabel = ''; $('epic-notes').value = ''; }
     resetEpic(!!epicContext, cleared);
     drawContext();
     setStatus(detached ? 'Epic detached. Load an epic or edit the requirements.'
         : 'Requirements changed. Review the evidence before drafting.');
 }
 
+$('epic-notes').addEventListener('input', () => {
+    // Also invalidate a pending Draft if notes change and then change back.
+    ++notesVersion;
+    if (drafting) setStatus('Draft instructions changed. Submit Draft again to use the current notes.');
+});
 $('requirements').addEventListener('input', syncEpicInputs);
 $('epic-ref').addEventListener('input', syncEpicInputs);
 $('epic-requirements-only').onchange = () => {
@@ -540,12 +573,12 @@ $('epic-clear').onclick = () => {
     setStatus('Epic evidence cleared. Review selection unchanged.');
 };
 
-async function findEvidence() {
+async function findEvidence(forDraft = false) {
     const service = active;
     const requirements = value('requirements');
     if (!requirements || requirementsOnly() || service.kind !== 'gitlab') return false;
     resetEvidence(true);
-    const current = currentRequest();
+    const current = currentRequest(forDraft);
     drawContext();
     $('epic-evidence').textContent = 'Selecting paths and checking pinned source…';
     const result = await scanEpicSources(files, requirements, path => {
@@ -567,6 +600,7 @@ $('epic-load').onsubmit = event => {
     const ref = value('epic-ref');
     return submit(event.currentTarget, async () => {
         epicLabel = '';
+        $('epic-notes').value = '';
         resetEpic(active.kind === 'gitlab');
         drawContext();
         setStatus('Loading epic…');
@@ -597,26 +631,28 @@ $('epic-form').onsubmit = event => {
         syncEpicInputs();
         const service = active;
         const only = requirementsOnly();
+        const notes = $('epic-notes').value;
+        if (notes.length > 2000) { setStatus('Draft instructions must be at most 2,000 characters.'); return; }
         if (!only && !epicSources().size && !cleared && !coverage && service.kind === 'gitlab') {
-            if (!await findEvidence()) return;
+            if (!await findEvidence(true)) return;
         }
-        const current = currentRequest();
+        const current = currentRequest(true);
         const approvedSource = epicLabel;
         const sources = only ? [] : payload(epicSources());
         const grounding = only || (cleared && !sources.length) ? {status:'requirements_only'}
             : coverage ? {...coverage, included:[...epicSources().values()].map(item => item.kind || 'manual')} : undefined;
         drawEvidence();
         setStatus(service.demo ? 'Preparing a demo draft…' : 'Waiting for '+service.inferenceOrigin+'…');
-        const reply = await service.ask('epic',requirements,sources,[],grounding);
+        const reply = await service.ask('epic',requirements,sources,[],grounding,notes);
         if (!current()) return;
-        const result = parseDrafts(reply);
+        const result = parseEpicDrafts(reply);
         $('assessment').replaceChildren();
         message('assessment','Assessment',result.assessment);
         $('drafts').replaceChildren(...result.issues.map((issue,index) => draftCard(issue,index,approvedSource)));
         $('draft-export-actions').hidden = result.issues.length === 0;
         $('draft-export-text').hidden = true;
         setStatus(result.issues.length+' draft(s) prepared. Nothing was created in GitLab.');
-    });
+    },true);
 };
 try {
     await openWorkspace(active);

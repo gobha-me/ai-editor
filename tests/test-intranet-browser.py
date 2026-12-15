@@ -101,6 +101,8 @@ class Fixture(BaseHTTPRequestHandler):
         if 'Draft GitLab issues' in body['messages'][0]['content']:
             assert payload['files'] == [dict(path='src/example.js', content='1: export const enabled = false;')]
             assert payload['snapshot'] == commit and payload['grounding']['selection'] == 'model'
+            assert payload['operatorNotes'] == 'Keep tests in a separate issue.'
+            assert 'half a workday' in body['messages'][0]['content']
             reply = json.dumps(dict(assessment='Fixture code disables the feature.',
                                     issues=[dict(title='Enable the feature',body='Acceptance: enabled is true.')]))
         self.respond(dict(id='smoke', model='fixture-model',
@@ -251,6 +253,8 @@ try:
                 expect(page.get_by_label('Requirements',exact=True)).to_have_value('Feature rollout\n\nEnable the fixture.')
                 expect(page.locator('#epic-evidence')).to_contain_text('Selecting paths and checking pinned source')
                 expect(page.get_by_role('button',name='Draft issues')).to_be_disabled()
+                expect(page.get_by_text('One point = half a workday',exact=False)).to_be_visible()
+                page.locator('#epic-notes').fill('Keep tests in a separate issue.')
             finally:
                 release_rank.set()
             expect(page.locator('#epic-files summary')).to_contain_text('src/example.js · line 1')
@@ -275,6 +279,10 @@ try:
             assert len(requests) == before
             page.get_by_label('Weight (whole number)').fill('1.5')
             publish.click()
+            assert len(requests) == before
+            page.get_by_label('Weight (whole number)').fill('4')
+            publish.click()
+            expect(page.locator('#drafts output')).to_contain_text('Choose 1, 2, 3, 5, 8 or 13')
             assert len(requests) == before
             page.get_by_label('Weight (whole number)').fill('3')
             page.get_by_label('Target project').fill('another-org/project')

@@ -28,10 +28,14 @@ function element(tagName, text = '') {
         },
         async click() { if (!this.disabled) await this.dispatch('click'); },
         querySelector(selector) {
+            const named = /^\[name="(\w+)"\]$/.exec(selector);
+            if (named) return [...descendants(this)].find(node => node.name === named[1]) ?? null;
             assert.equal(selector, 'button:not([type=button])');
             return this.submitButton ??= element('button');
         },
         setAttribute(name, value) { this[name] = value; },
+        focus() {},
+        select() {},
         scrollIntoView() {},
         close() {},
     };

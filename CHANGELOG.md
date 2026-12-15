@@ -14,6 +14,10 @@ GitHub Releases page, and the offline Gitea collaboration archive.
   at its pinned revision, review the evidence, and draft weighted issues from
   requirements and bounded source excerpts instead of requirements alone.
 
+- Epic Workbench: require Fibonacci weights 1–13 at half a workday per point;
+  keep invalid suggestions unsized for correction or meaningful dependent splits.
+  Add bounded, tab-only Draft notes separate from requirements and evidence.
+
 ## [3.0.0] - 2026-12-14
 
 Intranet revival. The app root is now the Workbench; the previous editor
