@@ -1,6 +1,7 @@
 import {DEMO_REQUIREMENTS, demoWorkbench, openLiveWorkbench, parseEpicDrafts, connectSampleModel, localWorkbench, epicIssueWeight, projectInGroup, issuesToGitLabMarkdown} from './workbench-services.js';
 import {findBlock, sliceLines} from './workbench-excerpt.js';
 import {scanEpicSources} from './workbench-epic.js';
+import {createBatchPanel} from './workbench-batch-ui.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, text, className) => {
@@ -26,6 +27,8 @@ const epicSources = () => epicContext ?? context;
 const sourceTarget = () => epicTab ? epicSources() : context;
 const requirementsOnly = () => !active.demo && !!$('epic-requirements-only').checked;
 const setStatus = message => { $('status').textContent = message; };
+const batch = createBatchPanel({$,el,isBusy:() => busy, capture:() => currentRequest(true),
+    run:work => submit(null,work)});
 
 function message(target, from, text, css = '') {
     const item = el('p', null, ('message ' + css).trim());
@@ -201,13 +204,19 @@ async function submit(form, work, isDraft = false) {
     if (busy) return;
     busy = true;
     drafting = isDraft;
-    const button = form.querySelector('button:not([type=button])');
-    button.disabled = true;
+    const button = form?.querySelector('button:not([type=button])');
+    if (button) button.disabled = true;
     $('connect').disabled = true;
     updateEpicButtons();
     try { await work(); }
     catch (e) { setStatus(e.message || 'The operation failed.'); }
-    finally { busy = false; drafting = false; button.disabled = false; $('connect').disabled = false; updateEpicButtons(); }
+    finally {
+        busy = false;
+        drafting = false;
+        if (button) button.disabled = false;
+        $('connect').disabled = false;
+        updateEpicButtons();
+    }
 }
 
 function downloadMarkdown(markdown, filename) {
@@ -242,6 +251,7 @@ function draftCard(issue, index, approvedSource) {
         '\n\nReview source: '+active.project+(active.sha ? ' @ '+active.sha : ' (local folder; no Git commit)');
     bodyLabel.append(body);
     const project = el('input');
+    project.name = 'project';
     const projectLabel = el('label','Target project');
     project.placeholder = 'group/project';
     project.value = active.publish ? active.project : '';
@@ -255,6 +265,7 @@ function draftCard(issue, index, approvedSource) {
     weight.value = issue.weight ?? '';
     weightLabel.append(weight);
     const parent = el('input');
+    parent.name = 'parent';
     parent.type = 'checkbox';
     parent.checked = !!(approvedSource && active.publish);
     const parentLabel = el('label', 'Link to '+approvedSource,'parent-choice');
@@ -278,6 +289,7 @@ function draftCard(issue, index, approvedSource) {
     button.disabled = !active.publish;
     const out = el('output');
     const service = active;
+    const card = {section,button,title,body,project,weight,parent,approvedSource,locked:false};
     const validateWeight = () => {
         try { epicIssueWeight(weight.value); weight.setAttribute('aria-invalid','false'); }
         catch { weight.setAttribute('aria-invalid','true'); }
@@ -291,7 +303,8 @@ function draftCard(issue, index, approvedSource) {
         $('draft-export-text').hidden = true;
     });
     button.addEventListener('click', async () => {
-        if (busy || service !== active) return;
+        if (busy || service !== active || card.locked || button.disabled || card.include?.checked ||
+            $('drafts').children[index] !== section) return;
         if (!title.value.trim() || !body.value.trim()) { out.textContent = 'Title and body are required.'; return; }
         let approved;
         try {
@@ -300,6 +313,9 @@ function draftCard(issue, index, approvedSource) {
                 weight:epicIssueWeight(weight.value),parentRef:parent.checked ? approvedSource : ''};
         } catch (error) { out.textContent = error.message; return; }
         if (!window.confirm(`Create exactly one issue in ${approved.project} at ${service.gitOrigin}?\nWeight: ${approved.weight}\nParent epic: ${approved.parentRef || 'none'}\n\n${approved.title}\n\n${approved.body}`)) return;
+        batch.invalidate();
+        card.locked = true;
+        card.include.disabled = true;
         busy = true;
         button.disabled = true;
         $('connect').disabled = true;
@@ -316,7 +332,9 @@ function draftCard(issue, index, approvedSource) {
             // Unknown network outcomes are not safe to retry automatically.
             if (e.notSubmitted) {
                 out.textContent = e.message;
+                card.locked = false;
                 button.disabled = false;
+                card.include.disabled = false;
             } else {
                 out.textContent = (e.message || 'Issue creation was not confirmed.') + ' Check GitLab before submitting again.';
                 button.textContent = 'Submission unconfirmed';
@@ -337,7 +355,7 @@ function draftCard(issue, index, approvedSource) {
     const actions = el('div',null,'draft-actions');
     actions.append(download,button);
     section.append(routing,parentLabel,titleLabel,bodyLabel,actions,out);
-    return section;
+    return card;
 }
 
 function allDraftMarkdown() {
@@ -480,6 +498,7 @@ function resetEvidence(scoped, suppressLookup = false) {
 
 function resetEpic(scoped, suppressLookup = false) {
     resetEvidence(scoped, suppressLookup);
+    batch.show(active,[]);
     $('assessment').replaceChildren();
     $('drafts').replaceChildren();
     $('draft-export-actions').hidden = $('draft-export-text').hidden = true;
@@ -554,6 +573,7 @@ function syncEpicInputs() {
 }
 
 $('epic-notes').addEventListener('input', () => {
+    batch.invalidate();
     // Also invalidate a pending Draft if notes change and then change back.
     ++notesVersion;
     if (drafting) setStatus('Draft instructions changed. Submit Draft again to use the current notes.');
@@ -561,6 +581,7 @@ $('epic-notes').addEventListener('input', () => {
 $('requirements').addEventListener('input', syncEpicInputs);
 $('epic-ref').addEventListener('input', syncEpicInputs);
 $('epic-requirements-only').onchange = () => {
+    batch.invalidate();
     ++epicVersion;
     if (busy) setStatus('Source preference changed. Check the evidence before drafting.');
     updateEpicButtons();
@@ -648,7 +669,9 @@ $('epic-form').onsubmit = event => {
         const result = parseEpicDrafts(reply);
         $('assessment').replaceChildren();
         message('assessment','Assessment',result.assessment);
-        $('drafts').replaceChildren(...result.issues.map((issue,index) => draftCard(issue,index,approvedSource)));
+        const cards = result.issues.map((issue,index) => draftCard(issue,index,approvedSource));
+        $('drafts').replaceChildren(...cards.map(card => card.section));
+        batch.show(service,cards);
         $('draft-export-actions').hidden = result.issues.length === 0;
         $('draft-export-text').hidden = true;
         setStatus(result.issues.length+' draft(s) prepared. Nothing was created in GitLab.');

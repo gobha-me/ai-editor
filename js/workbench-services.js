@@ -226,6 +226,16 @@ async function sourcePrefix(response) {
     return text;
 }
 
+const positiveId = id => Number.isSafeInteger(id) && id > 0;
+
+export class GitLabWriteError extends Error {
+    constructor(operation,status) {
+        super('GitLab '+operation+' request returned HTTP '+status+'.');
+        // Conflicts, proxy errors and ambiguous responses must never enable retry.
+        this.rejected = [401,403,405,422,429].includes(status);
+    }
+}
+
 export async function openLiveWorkbench(cfg) {
     const git = serviceUrl(cfg.git);
     requireSecureToken(git,cfg.gitToken);
@@ -239,6 +249,13 @@ export async function openLiveWorkbench(cfg) {
         throw error;
     });
     const openedEpics = new Map();
+    const confirmedIssues = new WeakSet();
+    function requireEndpoints(source,target) {
+        if (!confirmedIssues.has(source) || !confirmedIssues.has(target) ||
+            (source.projectId === target.projectId && source.number === target.number)) {
+            throw new Error('Two distinct issues confirmed by this GitLab connection are required.');
+        }
+    }
     async function loadLegacyEpic(path, iid) {
         const resp = await fetch(base+'/api/v4/groups/'+encodeURIComponent(path)+'/epics/'+iid,{
             redirect:'error', credentials:'omit', headers:tokenHeaders, signal:AbortSignal.timeout(20000)
@@ -252,7 +269,7 @@ export async function openLiveWorkbench(cfg) {
     }
     return {
         ...snapshot, ...modelConnection(cfg, snapshot.sha), demo:false, kind:'gitlab', rootGroup,
-        gitOrigin:new URL(git).origin,
+        gitOrigin:new URL(git).origin, gitBase:base,
         async readPrefix(path) {
             const project = encodeURIComponent(owner+'/'+repo);
             const url = base+'/api/v4/projects/'+project+'/repository/files/'+encodeURIComponent(path)+'/raw?ref='+snapshot.sha;
@@ -287,7 +304,7 @@ export async function openLiveWorkbench(cfg) {
             openedEpics.set(canonical,{path,iid,legacyId});
             return {ref:canonical,title,description:description || ''};
         },
-        async publish({project,title,body,weight,parentRef}) {
+        async publish({project,title,body,weight,parentRef},{batch = false} = {}) {
             if (!title.trim() || title.length > 255 || !body.trim()) throw new Error('Give the issue a title and body.');
             const target = projectInGroup(project,rootGroup);
             const payload = {title:title.trim(),description:body.trim(),weight:issueWeight(weight)};
@@ -311,14 +328,52 @@ export async function openLiveWorkbench(cfg) {
                 const message = typeof details?.message === 'string' ? details.message : JSON.stringify(details?.message);
                 throw Object.assign(new Error('GitLab rejected the issue details (HTTP 422).'+(message ? ' '+message : '')), {notSubmitted:true});
             }
-            if (!resp.ok) throw new Error('GitLab issue request returned HTTP '+resp.status+'.');
+            const completed = resp.status === 200 || resp.status === 201;
+            if (!resp.ok || (batch && !completed)) throw new GitLabWriteError('issue',resp.status);
             const result = await resp.json();
-            if (!Number.isSafeInteger(result.iid) || result.iid < 1) throw new Error('GitLab returned no issue number.');
+            if (!positiveId(result?.iid)) throw new Error('GitLab returned no issue number.');
             const warnings = [];
             if (result.weight !== payload.weight) warnings.push('Weight not confirmed by GitLab.');
             if (parentRef && result.epic?.id !== payload.epic_id) warnings.push('Parent epic not confirmed by GitLab.');
             const path = target.split('/').map(encodeURIComponent).join('/');
-            return {number:result.iid,url:`${base}/${path}/-/issues/${result.iid}`,warnings};
+            const issue = {number:result.iid,url:`${base}/${path}/-/issues/${result.iid}`,warnings};
+            if (completed && positiveId(result.project_id)) {
+                issue.projectId = result.project_id;
+                confirmedIssues.add(issue);
+            }
+            return Object.freeze(issue);
+        },
+        async linkBlocks(source,target) {
+            // Only handles returned by this connection's exact project POST qualify.
+            requireEndpoints(source,target);
+            const query = new URLSearchParams({target_project_id:target.projectId,
+                target_issue_iid:target.number,link_type:'blocks'});
+            const url = base+'/api/v4/projects/'+source.projectId+'/issues/'+source.number+'/links?'+query;
+            const resp = await fetch(url,{
+                method:'POST', redirect:'error', credentials:'omit', headers:tokenHeaders,
+                signal:AbortSignal.timeout(30000)
+            });
+            if (resp.status !== 200 && resp.status !== 201) throw new GitLabWriteError('link',resp.status);
+            const link = await resp.json();
+            const matches = (actual,expected) => actual?.project_id === expected.projectId && actual.iid === expected.number;
+            if (link?.link_type !== 'blocks' || !matches(link.source_issue,source) || !matches(link.target_issue,target)) {
+                throw new Error('GitLab did not confirm the requested blocking link.');
+            }
+        },
+        async checkBlocks(source,target) {
+            requireEndpoints(source,target);
+            // One bounded page from the original source endpoint. A missing
+            // match cannot prove absence (pagination and authorization can hide links).
+            const url = base+'/api/v4/projects/'+source.projectId+'/issues/'+source.number+'/links?per_page=100&page=1';
+            const resp = await fetch(url,{
+                method:'GET', redirect:'error', credentials:'omit', cache:'no-store', headers:tokenHeaders,
+                signal:AbortSignal.timeout(20000)
+            });
+            if (resp.status !== 200) throw new Error('GitLab link read-back failed (HTTP '+resp.status+').');
+            const links = await resp.json();
+            if (!Array.isArray(links) || links.length > 100) throw new Error('GitLab returned an unusable issue links page.');
+            return links.some(link => link?.project_id === target.projectId &&
+                link.iid === target.number && link.link_type === 'blocks');
         }
     };
 }

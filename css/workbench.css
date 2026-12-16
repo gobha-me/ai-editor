@@ -33,3 +33,12 @@ fieldset{border:0;padding:0;margin:0;min-width:0}
 #epic-files button{margin-top:.3rem;padding:.25rem .5rem}
 
 .draft .weight-guidance{font-size:.82rem;overflow-wrap:anywhere}.draft input[aria-invalid="true"]{border-color:var(--accent);outline:1px solid var(--accent)}
+
+#batch-panel{overflow-wrap:anywhere;font-size:.88rem}
+#batch-panel h3,#batch-panel h4,#batch-panel p{margin:.45rem 0}
+#batch-links select{width:auto;flex:1;padding:.4rem;font-size:.82rem}
+#batch-preview:not(:empty),#batch-results section{margin-top:.8rem;padding-top:.5rem;border-top:1px solid var(--stroke)}
+#batch-preview strong,#batch-preview pre{white-space:pre-wrap}
+#batch-preview pre{min-height:0;max-height:15rem}
+#batch-preview details{margin-bottom:.7rem}
+#batch-preview summary{cursor:pointer;color:var(--accent)}

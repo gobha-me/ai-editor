@@ -100,6 +100,19 @@
             </div>
             <textarea id="draft-export-text" aria-label="GitLab Markdown for manual copy" readonly hidden></textarea>
             <div id="drafts"></div>
+            <section id="batch-panel" class="draft" aria-labelledby="batch-heading" hidden>
+                <h3 id="batch-heading">Create selected issues</h3>
+                <p class="muted">Check “Include in batch” on up to 12 drafts. Issues are submitted in order, then optional links. An unconfirmed issue stops all remaining writes. Selected cards stay locked, including skipped cards; inspect GitLab before creating similar work. Partial success is possible. There is no rollback.</p>
+                <p class="muted">Blocking links generally require GitLab Premium or Ultimate, a compatible version and update permission on both issues.</p>
+                <div id="batch-links"></div>
+                <div class="draft-actions">
+                    <button type="button" id="batch-add">Add link</button>
+                    <button type="button" id="batch-stage">Preview batch</button>
+                </div>
+                <output id="batch-message" aria-live="polite"></output>
+                <div id="batch-preview"></div>
+                <div id="batch-results" aria-live="polite"></div>
+            </section>
         </section>
     </div>
 
