@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>AI Editor Workbench</title>
+    <link rel="icon" type="image/svg+xml" href="./assets/mark.svg">
+    <link rel="stylesheet" href="./shell.css">
+    <script defer src="./shell.js"></script>
+</head>
+<body>
+    <a class="skip-link" href="#editor-pane">Skip to editor</a>
+
+    <header class="topbar">
+        <div class="brand">
+            <img src="./assets/mark.svg" width="28" height="28" alt="">
+            <span>AI Editor</span>
+        </div>
+        <div class="workspace-name">
+            <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7V5h6l2 2h10v12H3z"/></svg>
+            <span>Local workspace</span>
+        </div>
+        <span class="mode">
+            <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m14 6 4 4M4 20l5-1L20 8l-4-4L5 15z"/></svg>
+            Edit
+        </span>
+        <span class="environment"><span aria-hidden="true"></span>Offline</span>
+        <div class="layout-controls" role="group" aria-label="Panel visibility" hidden>
+            <button type="button" aria-label="Files panel" aria-controls="files-pane" aria-expanded="true" title="Toggle Files panel">
+                <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M9 5v14"/></svg>
+            </button>
+            <button type="button" aria-label="Chat panel" aria-controls="chat-pane" aria-expanded="true" title="Toggle Chat panel">
+                <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M15 5v14"/></svg>
+            </button>
+        </div>
+    </header>
+
+    <nav class="panel-nav" aria-label="Panel navigation" hidden>
+        <div class="panel-tabs" role="tablist" aria-label="Workspace panels">
+            <button type="button" id="tab-files" role="tab" aria-controls="files-pane" aria-selected="false" tabindex="-1">
+                <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7V5h6l2 2h10v12H3z"/></svg>
+                Files
+            </button>
+            <button type="button" id="tab-editor" role="tab" aria-controls="editor-pane" aria-selected="true">
+                <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m8 6-6 6 6 6m8-12 6 6-6 6m-2-14-4 16"/></svg>
+                Editor
+            </button>
+            <button type="button" id="tab-chat" role="tab" aria-controls="chat-pane" aria-selected="false" tabindex="-1">
+                <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M20 16H9l-5 4V5h16zM8 9h8m-8 3h5"/></svg>
+                Chat
+            </button>
+        </div>
+    </nav>
+
+    <main class="workbench">
+        <div id="files-pane" class="pane side-pane files-pane">
+            <aside aria-labelledby="files-title">
+                <div class="pane-bar">
+                    <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7V5h6l2 2h10v12H3z"/></svg>
+                    <h2 id="files-title">Files</h2>
+                </div>
+                <section class="pane-section" aria-labelledby="source-title">
+                    <h3 id="source-title">Source tree</h3>
+                    <div class="file-state">
+                        <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 8V6h7l2 2h9v10H3z"/></svg>
+                        <p>No source loaded</p>
+                    </div>
+                </section>
+                <section class="pane-section" aria-labelledby="units-title">
+                    <h3 id="units-title">Units in file</h3>
+                    <p>Functions and tables appear here when a file is open.</p>
+                </section>
+            </aside>
+        </div>
+
+        <div class="splitter" role="separator" aria-label="Resize Files panel" aria-controls="files-pane" aria-describedby="resize-help" aria-orientation="vertical" title="Drag to resize. Double-click to reset panel widths." tabindex="0" hidden></div>
+
+        <div id="editor-pane" class="pane editor-pane is-active" tabindex="-1">
+            <section class="editor" aria-labelledby="editor-title">
+                <div class="pane-bar">
+                    <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m8 6-6 6 6 6m8-12 6 6-6 6m-2-14-4 16"/></svg>
+                    <h1 id="editor-title">Editor</h1>
+                </div>
+                <div class="editor-canvas">
+                    <div class="editor-empty">
+                        <div class="editor-glyph" aria-hidden="true">
+                            <svg viewBox="0 0 48 48"><rect x="5" y="8" width="38" height="32" rx="4"/><path d="M5 16h38m-24 6-5 5 5 5m10-10 5 5-5 5m-3-12-4 14"/></svg>
+                        </div>
+                        <h2>No file open</h2>
+                        <p>Files from your workspace appear here.</p>
+                    </div>
+                </div>
+            </section>
+        </div>
+
+        <div class="splitter" role="separator" aria-label="Resize Chat panel" aria-controls="chat-pane" aria-describedby="resize-help" aria-orientation="vertical" title="Drag to resize. Double-click to reset panel widths." tabindex="0" hidden></div>
+
+        <div id="chat-pane" class="pane side-pane chat-pane">
+            <aside aria-labelledby="chat-title">
+                <div class="pane-bar">
+                    <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M20 16H9l-5 4V5h16zM8 9h8m-8 3h5"/></svg>
+                    <h2 id="chat-title">Chat</h2>
+                </div>
+                <section class="pane-section" aria-labelledby="loop-title">
+                    <h3 id="loop-title">Editing loop</h3>
+                    <ol class="stages">
+                        <li aria-current="step">Pick</li>
+                        <li>Change</li>
+                        <li>Check</li>
+                        <li>Review</li>
+                        <li>Land</li>
+                    </ol>
+                </section>
+                <section class="pane-section conversation" aria-labelledby="role-title">
+                    <div class="role-mark" aria-hidden="true">
+                        <svg class="icon" viewBox="0 0 24 24"><path d="m8 7-5 5 5 5m8-10 5 5-5 5m-2-13-4 16"/></svg>
+                    </div>
+                    <div>
+                        <h3 id="role-title">Coder</h3>
+                        <p>No model configured</p>
+                    </div>
+                </section>
+                <section class="pane-section context" aria-labelledby="context-title">
+                    <h3 id="context-title">Context tray</h3>
+                    <p>No context attached</p>
+                </section>
+            </aside>
+        </div>
+    </main>
+    <p id="resize-help" hidden>Use Left and Right Arrow to resize, Home or End for the limits, and Enter to reset panel widths.</p>
+</body>
+</html>

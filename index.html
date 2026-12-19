@@ -42,16 +42,10 @@
     <link rel="stylesheet" href="./css/merge-conflict.css">
     <link rel="stylesheet" href="./css/zip-flow.css">
     <link rel="stylesheet" href="./css/mobile.css">
-    <!-- Vendor libs: local bundle first (Docker build), CDN fallback (dev mode) -->
-    <script defer src="./vendor/marked.min.js"
-        onerror="this.onerror=null; if (document.documentElement.dataset.deployment !== 'intranet') this.src='https://cdnjs.cloudflare.com/ajax/libs/marked/16.3.0/lib/marked.umd.min.js'">
-    </script>
-    <script defer src="./vendor/purify.min.js"
-        onerror="this.onerror=null; if (document.documentElement.dataset.deployment !== 'intranet') this.src='https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.2.4/purify.min.js'">
-    </script>
-    <script defer src="./vendor/jszip.min.js"
-        onerror="this.onerror=null; if (document.documentElement.dataset.deployment !== 'intranet') this.src='https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js'">
-    </script>
+    <!-- Vendor libraries supplied by the static build. -->
+    <script defer src="./vendor/marked.min.js"></script>
+    <script defer src="./vendor/purify.min.js"></script>
+    <script defer src="./vendor/jszip.min.js"></script>
     <script type="module">
         // Set page title with version from central config
         import { VERSION_DISPLAY } from './js/version.js';
