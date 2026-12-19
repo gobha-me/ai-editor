@@ -1,12 +1,12 @@
 (() => {
     const desktop = matchMedia('(min-width: 900px)');
+    const coarsePointer = matchMedia('(pointer: coarse)');
     const workbench = document.querySelector('.workbench');
     const navigation = document.querySelector('.panel-nav');
     const layoutControls = document.querySelector('.layout-controls');
     const tabs = [...navigation.querySelectorAll('[role="tab"]')];
     const panes = tabs.map(tab => document.getElementById(tab.getAttribute('aria-controls')));
     const editor = document.getElementById('editor-pane');
-    const gutter = parseFloat(getComputedStyle(workbench).getPropertyValue('--separator'));
     const centerMinimum = 300;
     const sides = [
         { name: 'files', minimum: 156, defaultShare: .2, direction: 1 },
@@ -23,8 +23,12 @@
     }
 
     const visibleSides = () => sides.filter(side => !side.collapsed);
-    const availableWidth = () => workbench.clientWidth - visibleSides().length * gutter;
     const clamp = (value, min, max) => Math.max(min, Math.min(value, max));
+
+    function availableWidth() {
+        const gutter = parseFloat(getComputedStyle(workbench).getPropertyValue('--splitter-target'));
+        return workbench.clientWidth - visibleSides().length * gutter;
+    }
 
     function renderSizes() {
         const available = availableWidth();
@@ -37,7 +41,7 @@
         }
         for (const side of sides) {
             workbench.style.setProperty(`--${side.name}-width`, `${side.collapsed ? 0 : side.width}px`);
-            workbench.style.setProperty(`--${side.name}-gutter`, `${side.collapsed ? 0 : gutter}px`);
+            workbench.style.setProperty(`--${side.name}-gutter`, side.collapsed ? '0px' : 'var(--splitter-target)');
         }
         for (const side of visible) {
             side.maximum = side.width + remaining;
@@ -65,6 +69,14 @@
         if (moveFocus) tabs[index].focus();
     }
 
+    function updateDesktopTabStops() {
+        if (!desktop.matches) return;
+        for (const pane of panes) {
+            const overflows = pane.scrollHeight > pane.clientHeight || pane.scrollWidth > pane.clientWidth;
+            pane.tabIndex = !pane.hidden && overflows ? 0 : -1;
+        }
+    }
+
     function renderLayout() {
         const wide = desktop.matches;
         const focused = document.activeElement;
@@ -74,7 +86,6 @@
             if (wide) {
                 pane.removeAttribute('role');
                 pane.removeAttribute('aria-labelledby');
-                pane.tabIndex = -1;
                 pane.hidden = sides.some(side => side.pane === pane && side.collapsed);
             } else {
                 pane.setAttribute('role', 'tabpanel');
@@ -89,6 +100,7 @@
         }
         if (wide) {
             renderSizes();
+            updateDesktopTabStops();
             if (tabs.includes(focused) || panes.some(pane => pane.hidden && pane.contains(focused))) {
                 const pane = panes[activeTab];
                 (pane.hidden ? editor : pane).focus();
@@ -178,10 +190,19 @@
         editor.focus();
     });
 
-    desktop.addEventListener('change', renderLayout);
-    window.addEventListener('resize', () => {
+    function resizeDesktop() {
         if (desktop.matches) renderSizes();
-    });
+    }
+
+    desktop.addEventListener('change', renderLayout);
+    coarsePointer.addEventListener('change', resizeDesktop);
+    window.addEventListener('resize', resizeDesktop);
     renderLayout();
+
+    const paneSizes = new ResizeObserver(updateDesktopTabStops);
+    for (const pane of panes) {
+        paneSizes.observe(pane);
+        paneSizes.observe(pane.firstElementChild);
+    }
     workbench.classList.add('is-ready');
 })();

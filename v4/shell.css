@@ -161,15 +161,16 @@ button { font-family: inherit; }
 .layout-controls button:hover { border-color: var(--control-border); }
 
 .workbench {
+    --splitter-target: 24px;
     grid-row: 2;
     position: relative;
     isolation: isolate;
     display: grid;
     grid-template-columns:
-        var(--files-width, calc((100% - 2 * var(--separator)) * .2))
-        var(--files-gutter, var(--separator)) minmax(0, 1fr)
-        var(--chat-gutter, var(--separator))
-        var(--chat-width, calc((100% - 2 * var(--separator)) * .35));
+        var(--files-width, calc((100% - 2 * var(--splitter-target)) * .2))
+        var(--files-gutter, var(--splitter-target)) minmax(0, 1fr)
+        var(--chat-gutter, var(--splitter-target))
+        var(--chat-width, calc((100% - 2 * var(--splitter-target)) * .35));
     min-block-size: 0;
     background: var(--line);
 }
@@ -352,8 +353,6 @@ button { font-family: inherit; }
     z-index: 1;
     grid-row: 1;
     grid-column: 2;
-    justify-self: center;
-    inline-size: 24px;
     cursor: col-resize;
     touch-action: none;
 }
@@ -384,7 +383,7 @@ button { font-family: inherit; }
 @media (pointer: coarse) and (width >= 900px) {
     .topbar { padding-block: 1px; }
     .layout-controls button { inline-size: 44px; block-size: 44px; }
-    .splitter { inline-size: 44px; }
+    .workbench { --splitter-target: 44px; }
 }
 
 @media (width < 900px) {

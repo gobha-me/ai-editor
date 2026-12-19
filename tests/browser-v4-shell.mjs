@@ -38,8 +38,8 @@ async function startServer() {
     return server;
 }
 
-async function openShell(browser, url, viewport, offline, t) {
-    const context = await browser.newContext({ viewport, offline, serviceWorkers: 'block' });
+async function openShell(browser, url, viewport, offline, t, hasTouch = false) {
+    const context = await browser.newContext({ viewport, offline, hasTouch, serviceWorkers: 'block' });
     t.after(() => context.close());
     const attempted = [];
     const errors = [];
@@ -117,7 +117,7 @@ async function expectNoHorizontalClip(page) {
 test('v4 workbench under a nested mount', async t => {
     const server = await startServer();
     t.after(() => new Promise(done => server.close(done)));
-    const browser = await chromium.launch({ headless: true });
+    const browser = await chromium.launch({ headless: true, ignoreDefaultArgs: ['--hide-scrollbars'] });
     t.after(() => browser.close());
     const url = `http://127.0.0.1:${server.address().port}${mount}`;
 
@@ -193,6 +193,137 @@ test('v4 workbench under a nested mount', async t => {
         await expectNoHorizontalClip(page);
     });
 
+    for (const width of [1280, 900]) {
+        await t.test(`${width}×200 keeps overflowing panes keyboard-scrollable`, async t => {
+            const page = await openShell(browser, url, { width, height: width === 900 ? 800 : 200 }, false, t);
+            if (width === 900) await page.setViewportSize({ width, height: 200 });
+            const filesToggle = page.getByRole('button', { name: 'Files panel' });
+            const chatToggle = page.getByRole('button', { name: 'Chat panel' });
+            const files = page.locator('#files-pane');
+            const editor = page.locator('#editor-pane');
+            const chat = page.locator('#chat-pane');
+            const filesDivider = page.getByRole('separator', { name: 'Resize Files panel' });
+            const chatDivider = page.getByRole('separator', { name: 'Resize Chat panel' });
+
+            async function tabTo(target, key = 'Tab') {
+                await page.keyboard.press(key);
+                await expectFocus(target);
+            }
+
+            async function scrollToEnd(pane) {
+                const { id, scrollHeight, clientHeight, scrollTop } = await pane.evaluate(element => ({
+                    id: element.id, scrollHeight: element.scrollHeight, clientHeight: element.clientHeight,
+                    scrollTop: element.scrollTop,
+                }));
+                const end = scrollHeight - clientHeight;
+                assert.ok(end > 0, `${id} must overflow for this check`);
+                assert.equal(scrollTop, 0);
+                await capture(page, `short-${width}-${id}-focus`);
+                await page.keyboard.press('End');
+                await page.waitForFunction(
+                    ({ id, end }) => document.getElementById(id).scrollTop >= end - 1,
+                    { id, end },
+                );
+                t.diagnostic(`${id}: End moved scrollTop from 0 to ${await pane.evaluate(element => element.scrollTop)} of ${end}px`);
+            }
+
+            await tabTo(page.getByRole('link', { name: 'Skip to editor' }));
+            await tabTo(filesToggle);
+            await tabTo(chatToggle);
+            await tabTo(files);
+            await scrollToEnd(files);
+            await tabTo(filesDivider);
+            await tabTo(editor);
+            await tabTo(chatDivider);
+            await tabTo(chat);
+            await scrollToEnd(chat);
+
+            for (const target of [chatDivider, editor, filesDivider, files, chatToggle]) {
+                await tabTo(target, 'Shift+Tab');
+            }
+            await page.keyboard.press('Space');
+            await tabTo(filesToggle, 'Shift+Tab');
+            await page.keyboard.press('Space');
+            assert.equal(await files.isVisible(), false);
+            assert.equal(await chat.isVisible(), false);
+            assert.equal(await page.getByRole('separator').count(), 0);
+            await tabTo(chatToggle);
+            await tabTo(editor);
+            await page.keyboard.press('Tab');
+            assert.equal(await page.evaluate(() => document.activeElement.tagName), 'BODY');
+            assert.equal((await editor.boundingBox()).width, width);
+            await expectNoHorizontalClip(page);
+        });
+
+        for (const hasTouch of [false, true]) {
+            const pointer = hasTouch ? 'coarse' : 'fine';
+            await t.test(`${width}×200 ${pointer} dividers leave pane edges usable`, async t => {
+                const page = await openShell(browser, url, { width, height: 200 }, false, t, hasTouch);
+                assert.equal(await page.evaluate(pointer => matchMedia(`(pointer: ${pointer})`).matches, pointer), true);
+                const editor = page.locator('#editor-pane');
+                for (const [side, beforeId, afterId, otherId, dx] of [
+                    ['Files', 'files-pane', 'editor-pane', 'chat-pane', 24],
+                    ['Chat', 'editor-pane', 'chat-pane', 'files-pane', -24],
+                ]) {
+                    const divider = page.getByRole('separator', { name: `Resize ${side} panel` });
+                    const before = page.locator(`#${beforeId}`);
+                    const other = page.locator(`#${otherId}`);
+                    const initialValue = Number(await divider.getAttribute('aria-valuenow'));
+                    const otherWidth = (await other.boundingBox()).width;
+                    const box = await divider.boundingBox();
+                    const geometry = await before.evaluate((element, afterId) => {
+                        const { right, top } = element.getBoundingClientRect();
+                        const { left } = document.getElementById(afterId).getBoundingClientRect();
+                        const y = top + 30;
+                        const scrollbar = element.offsetWidth - element.clientWidth;
+                        const paneAt = x => document.elementFromPoint(x, y)?.closest('.pane')?.id;
+                        return { right, left, y, scrollbar, hits: [paneAt(right - 1), paneAt(left + 1)] };
+                    }, afterId);
+                    t.diagnostic(`${side}: divider [${box.x}, ${box.x + box.width}], adjacent edges [${geometry.right}, ${geometry.left}], measured scrollbar ${geometry.scrollbar}px`);
+                    if (geometry.scrollbar > 0) {
+                        const x = Math.floor(geometry.right - geometry.scrollbar / 2);
+                        await page.mouse.move(x, geometry.y);
+                        await page.mouse.down();
+                        await page.mouse.move(x + 1, geometry.y + 46, { steps: 5 });
+                        await page.mouse.up();
+                        assert.equal(Number(await divider.getAttribute('aria-valuenow')), initialValue,
+                            'Dragging the scrollbar thumb must leave the divider at its previous value');
+                        await page.waitForFunction(id => document.getElementById(id).scrollTop > 0, beforeId);
+                        t.diagnostic(`${beforeId}: thumb drag scrolled to ${await before.evaluate(element => element.scrollTop)}px with divider value ${initialValue}`);
+                    }
+                    assert.equal(box.width, hasTouch ? 44 : 24);
+                    assert.deepEqual([box.x, box.x + box.width], [geometry.right, geometry.left]);
+                    assert.deepEqual(geometry.hits, [beforeId, afterId]);
+
+                    const x = dx > 0 ? box.x + box.width - 2 : box.x + 2;
+                    const y = geometry.y;
+                    if (hasTouch) {
+                        const session = await page.context().newCDPSession(page);
+                        try {
+                            await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+                            await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + dx, y }] });
+                            await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+                        } finally {
+                            await session.detach();
+                        }
+                    } else {
+                        await page.mouse.move(x, y);
+                        await page.mouse.down();
+                        await page.mouse.move(x + dx, y);
+                        await page.mouse.up();
+                    }
+                    const resizedValue = Number(await divider.getAttribute('aria-valuenow'));
+                    const editorWidth = (await editor.boundingBox()).width;
+                    assert.equal(resizedValue, initialValue + Math.abs(dx));
+                    assert.equal((await other.boundingBox()).width, otherWidth);
+                    assert.ok(editorWidth >= 300);
+                    t.diagnostic(`${side} edge drag: ${initialValue} to ${resizedValue}px, other side ${otherWidth}px, Editor ${editorWidth}px`);
+                }
+                await expectNoHorizontalClip(page);
+            });
+        }
+    }
+
     await t.test('320px opens Editor with offline keyboard tabs and no horizontal clipping', async t => {
         const page = await openShell(browser, url, { width: 320, height: 720 }, true, t);
         const tabs = page.getByRole('tablist', { name: 'Workspace panels' });
@@ -228,6 +359,8 @@ test('v4 workbench under a nested mount', async t => {
         await expectFocus(files);
         await page.keyboard.press('Tab');
         await expectFocus(page.getByRole('tabpanel', { name: 'Files' }));
+        await page.keyboard.press('Tab');
+        assert.equal(await page.evaluate(() => document.activeElement.tagName), 'BODY');
 
         await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
         for (const tab of [files, editor, chat]) {
