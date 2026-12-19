@@ -17,7 +17,7 @@ export async function listenOnLoopback(t, handler) {
     return 'http://127.0.0.1:' + server.address().port;
 }
 
-export async function startProvider(t, { appOrigin, redirectTarget } = {}) {
+export async function startProvider(t, { appOrigin, redirectTarget, chatEvents } = {}) {
     const calls = [];
     const origin = await listenOnLoopback(t, async (request, response) => {
         const { pathname, search } = new URL(request.url, 'http://127.0.0.1');
@@ -71,6 +71,18 @@ export async function startProvider(t, { appOrigin, redirectTarget } = {}) {
             call.chunks += 1;
             response.write(text);
         };
+        if (chatEvents) {
+            for (const event of chatEvents) write('data: ' + event + '\n\n');
+            return response.end();
+        }
+        if (scenario === 'hold-cr-done') {
+            // The split CRLF joins two data lines in one JSON event.
+            write('data: {"choices":\r');
+            await delay(20);
+            write('\ndata: [{"delta":{"content":"Local café"}}]}\r\n\r\n');
+            write('data: {"choices":[{"delta":{"content":" works"}}]}\r\rdata: [DONE]\r\r');
+            return;
+        }
         if (scenario === 'stream-error') {
             write('data: ' + JSON.stringify({ error: { message: syntheticKey } }) + '\n\n');
             return response.end();

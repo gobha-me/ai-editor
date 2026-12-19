@@ -47,6 +47,18 @@ function streamError() {
     return new ConnectionError('stream', 'The endpoint sent an invalid or incomplete chat stream. Check that it supports streaming chat completions.');
 }
 
+function isChatChoice(choice) {
+    if (!choice || typeof choice !== 'object' || Array.isArray(choice)) return false;
+    const { delta, finish_reason: finishReason } = choice;
+    if (finishReason != null && (typeof finishReason !== 'string' || !finishReason.trim() || finishReason === 'error')) {
+        return false;
+    }
+    if (delta === undefined) return finishReason != null;
+    if (!delta || typeof delta !== 'object' || Array.isArray(delta)) return false;
+    return (delta.content == null || typeof delta.content === 'string') &&
+        (delta.role == null || typeof delta.role === 'string');
+}
+
 async function* serverEvents(body) {
     const reader = body.getReader();
     const decoder = new TextDecoder();
@@ -54,16 +66,20 @@ async function* serverEvents(body) {
     let buffer = '';
     let data = [];
     let dataLength = 0;
+    let skipLineFeed = false;
 
     try {
         for (;;) {
             const { value, done } = await reader.read();
-            buffer += decoder.decode(value, { stream: !done });
+            const text = decoder.decode(value, { stream: !done });
+            if (text) {
+                // A trailing CR already ended the line. Consume the LF if it arrives later.
+                buffer += skipLineFeed && text.startsWith('\n') ? text.slice(1) : text;
+                skipLineFeed = text.endsWith('\r');
+            }
             let start = 0;
             const lineEnd = /\r\n|[\r\n]/g;
             for (const match of buffer.matchAll(lineEnd)) {
-                // A CR at the end of a chunk may be the first half of CRLF.
-                if (!done && match[0] === '\r' && match.index === buffer.length - 1) break;
                 const line = buffer.slice(start, match.index);
                 start = match.index + match[0].length;
                 if (!line) {
@@ -195,12 +211,10 @@ export function createConnection({ baseUrl, apiKey = '', preset }) {
                 if (chunk?.error || !Array.isArray(chunk?.choices)) throw streamError();
                 // Some endpoints include a final usage-only event.
                 if (!chunk.choices.length) continue;
+                if (!chunk.choices.every(isChatChoice)) throw streamError();
                 const choice = chunk.choices[0];
-                if (!choice || typeof choice !== 'object' ||
-                    (!('delta' in choice) && !('finish_reason' in choice))) throw streamError();
                 sawChoice = true;
-                if (choice.finish_reason === 'error') throw streamError();
-                if (choice.finish_reason) finished = true;
+                if (typeof choice.finish_reason === 'string') finished = true;
                 const content = choice.delta?.content;
                 if (typeof content === 'string' && content !== '') yield content;
             }

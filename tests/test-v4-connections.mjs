@@ -57,6 +57,52 @@ test('accepts a typed model when listing is absent and maps safe HTTP and SSE er
     }
 });
 
+test('rejects malformed choice events and invalid completion reasons', async t => {
+    const { createConnection } = await loadClient();
+    for (const [name, choices, completion = '[DONE]'] of [
+        ['numeric delta before DONE', [{ delta: 42 }]],
+        ['array delta before DONE', [{ delta: [] }]],
+        ['null delta before DONE', [{ delta: null }]],
+        ['invalid content before DONE', [{ delta: { content: 42 } }]],
+        ['invalid role before DONE', [{ delta: { role: 42 } }]],
+        ['invalid secondary choice before DONE', [{ delta: { role: 'assistant' } }, { delta: 42 }]],
+        ['null finish reason without a delta', [{ finish_reason: null }]],
+        ['boolean finish reason before EOF', [{ delta: { content: 'partial' }, finish_reason: true }], null],
+        ['blank finish reason before EOF', [{ finish_reason: ' ' }], null],
+        ['error finish reason before DONE', [{ delta: {}, finish_reason: 'error' }]],
+        ['DONE without any choices', []],
+    ]) {
+        await t.test(name, async t => {
+            const chatEvents = [JSON.stringify({ choices })];
+            if (completion) chatEvents.push(completion);
+            const provider = await startProvider(t, { chatEvents });
+            const client = createConnection({ baseUrl: provider.base('choice-events') });
+            await assert.rejects(collect(client.streamChat({ model: localModel, messages })), safeError('stream'));
+        });
+    }
+});
+
+test('accepts role-only, finish-only, and usage events', async t => {
+    const { createConnection } = await loadClient();
+    const provider = await startProvider(t, { chatEvents: [
+        '{"choices":[{"delta":{"role":"assistant","content":null},"finish_reason":null}]}',
+        '{"choices":[{"delta":{"content":"Local café"}}]}',
+        '{"choices":[{"finish_reason":"stop"}]}',
+        '{"choices":[],"usage":{"completion_tokens":2}}',
+    ] });
+    const client = createConnection({ baseUrl: provider.base('choice-events') });
+    assert.deepEqual(await collect(client.streamChat({ model: localModel, messages })), ['Local café']);
+});
+
+test('dispatches CR-terminated DONE on a held-open response and preserves split CRLF', async t => {
+    const { createConnection } = await loadClient();
+    const provider = await startProvider(t);
+    const client = createConnection({ baseUrl: provider.base('hold-cr-done') });
+    const signal = AbortSignal.timeout(3000);
+    assert.deepEqual(await collect(client.streamChat({ model: localModel, messages, signal })), ['Local café', ' works']);
+    assert.deepEqual(provider.calls.map(call => call.completed), [false]);
+});
+
 test('rejects unsafe bases and redirects without forwarding authorization', async t => {
     const { createConnection } = await loadClient();
     const destination = await startProvider(t);
