@@ -1,0 +1,98 @@
+import assert from 'node:assert/strict';
+import { setTimeout as delay } from 'node:timers/promises';
+import { test } from 'node:test';
+import { localModel, startProvider, syntheticKey } from './fixtures/v4-connections.mjs';
+
+const loadClient = () => import('../v4/connection-client.js');
+const messages = [{ role: 'user', content: 'Hello from the fixture' }];
+
+async function collect(stream) {
+    const chunks = [];
+    for await (const chunk of stream) chunks.push(chunk);
+    return chunks;
+}
+
+function safeError(code) {
+    return error => error.code === code &&
+        !String(error).includes(syntheticKey) && !JSON.stringify(error).includes(syntheticKey);
+}
+
+test('lists models on demand and streams a loopback chat across HTTP writes', async t => {
+    const { createConnection } = await loadClient();
+    const provider = await startProvider(t);
+    const connection = createConnection({ baseUrl: provider.base('ok') + '/', apiKey: syntheticKey });
+    assert.equal(provider.calls.length, 0, 'Configuration must never start a request');
+    const models = await connection.listModels();
+    assert.ok(models.every(id => !id.includes(syntheticKey)), 'The listing must omit credential echoes');
+    assert.deepEqual(models, [localModel, 'local/model-b']);
+    const stream = connection.streamChat({ model: localModel, messages, maxTokens: 19 });
+    assert.deepEqual(await stream.next(), { done: false, value: 'Local café' });
+    assert.deepEqual(await collect(stream), [' works']);
+    const [list, chat] = provider.calls;
+    assert.deepEqual([list.method, chat.method, chat.operation], ['GET', 'POST', 'chat']);
+    assert.ok(list.authorized && chat.authorized);
+    assert.ok(provider.calls.every(call => !call.hasQuery && !call.hasReferrer && !call.hasCookie));
+    assert.ok(chat.streaming && chat.firstMessage && !chat.canaryInBody);
+    assert.equal(chat.model, 'A');
+    assert.equal(chat.maxTokens, 19);
+    assert.equal(chat.chunks, 5);
+    assert.ok(chat.completed);
+});
+
+test('accepts a typed model when listing is absent and maps safe HTTP and SSE errors', async t => {
+    const { createConnection } = await loadClient();
+    const provider = await startProvider(t);
+    const connection = createConnection({ baseUrl: provider.base('no-list') });
+    await assert.rejects(connection.listModels(), safeError('listing-unavailable'));
+    assert.deepEqual(await collect(connection.streamChat({ model: 'typed/unknown', messages })),
+        ['Local café', ' works']);
+    assert.ok(provider.calls.some(call => call.model === 'typed' && !call.hasAuthorization));
+
+    for (const [scenario, code] of [
+        ['401', 'auth'], ['403', 'auth'], ['404', 'not-found'], ['stream-error', 'stream'],
+        ['malformed', 'stream'], ['truncated', 'stream'],
+    ]) {
+        const client = createConnection({ baseUrl: provider.base(scenario), apiKey: syntheticKey });
+        await assert.rejects(collect(client.streamChat({ model: localModel, messages })), safeError(code));
+    }
+});
+
+test('rejects unsafe bases and redirects without forwarding authorization', async t => {
+    const { createConnection } = await loadClient();
+    const destination = await startProvider(t);
+    const source = await startProvider(t, { redirectTarget: destination.base('ok') + '/chat/completions' });
+    const client = createConnection({ baseUrl: source.base('redirect'), apiKey: syntheticKey });
+    await assert.rejects(collect(client.streamChat({ model: localModel, messages })), safeError('redirect'));
+    assert.ok(source.calls[0].authorized);
+    assert.equal(destination.calls.length, 0, 'Redirect destination must receive no request');
+
+    for (const baseUrl of [
+        'relative/v1', 'ftp://127.0.0.1/v1', source.base('ok') + '?fixture=secret',
+        source.base('ok') + '#section', source.base('ok').replace('127.0.0.1', 'user:pass@127.0.0.1'),
+        source.base('ok') + '/' + syntheticKey,
+    ]) {
+        assert.throws(() => createConnection({ baseUrl, apiKey: syntheticKey }), safeError('base-url'));
+    }
+    assert.throws(() => createConnection({ baseUrl: 'http://192.0.2.7/v1', apiKey: syntheticKey }),
+        safeError('insecure-key'));
+    assert.equal(source.calls.length, 1, 'Rejected configuration must never make a request');
+});
+
+test('aborts a real response after its first delta and releases a stream on early return', async t => {
+    const { createConnection } = await loadClient();
+    const provider = await startProvider(t);
+    const client = createConnection({ baseUrl: provider.base('hold') });
+    const controller = new AbortController();
+    const stream = client.streamChat({ model: localModel, messages, signal: controller.signal });
+    assert.equal((await stream.next()).value, 'Local café');
+    const pending = stream.next();
+    controller.abort(syntheticKey);
+    await assert.rejects(pending, safeError('cancelled'));
+
+    const abandoned = client.streamChat({ model: localModel, messages });
+    assert.equal((await abandoned.next()).value, 'Local café');
+    await abandoned.return();
+    for (let attempt = 0; attempt < 50 && !provider.calls.every(call => call.closed); attempt++) await delay(10);
+    assert.equal(provider.calls.length, 2);
+    assert.ok(provider.calls.every(call => call.closed && !call.completed), 'SSE sockets must close after cancellation');
+});
