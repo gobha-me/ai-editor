@@ -50,8 +50,10 @@ function streamError() {
 function isChatChoice(choice) {
     if (!choice || typeof choice !== 'object' || Array.isArray(choice)) return false;
     const { delta, finish_reason: finishReason } = choice;
-    if (finishReason != null && (typeof finishReason !== 'string' || !finishReason.trim() || finishReason === 'error')) {
-        return false;
+    if (finishReason != null) {
+        if (typeof finishReason !== 'string') return false;
+        const reason = finishReason.trim();
+        if (!reason || reason === 'error') return false;
     }
     if (delta === undefined) return finishReason != null;
     if (!delta || typeof delta !== 'object' || Array.isArray(delta)) return false;

@@ -17,7 +17,7 @@ export async function listenOnLoopback(t, handler) {
     return 'http://127.0.0.1:' + server.address().port;
 }
 
-export async function startProvider(t, { appOrigin, redirectTarget, chatEvents } = {}) {
+export async function startProvider(t, { appOrigin, redirectTarget, chatEvents, holdChatOpen = false } = {}) {
     const calls = [];
     const origin = await listenOnLoopback(t, async (request, response) => {
         const { pathname, search } = new URL(request.url, 'http://127.0.0.1');
@@ -42,6 +42,9 @@ export async function startProvider(t, { appOrigin, redirectTarget, chatEvents }
         }
         if (request.method === 'OPTIONS') return response.writeHead(204).end();
         if (version !== 'v1') return response.writeHead(404).end();
+        if (request.method === 'POST' && pathname !== '/' + scenario + '/v1/chat/completions') {
+            return response.writeHead(405).end();
+        }
         if (scenario === 'redirect') return response.writeHead(307, { Location: redirectTarget }).end();
         if (['401', '403', '404'].includes(scenario)) {
             return response.writeHead(Number(scenario)).end(syntheticKey);
@@ -54,7 +57,7 @@ export async function startProvider(t, { appOrigin, redirectTarget, chatEvents }
                     { id: 'echo-' + syntheticKey }, { id: '' }, { id: 3 }],
             }));
         }
-        if (request.method !== 'POST' || operation !== 'chat') return response.writeHead(405).end();
+        if (request.method !== 'POST') return response.writeHead(405).end();
 
         let raw = '';
         for await (const chunk of request) raw += chunk;
@@ -73,7 +76,11 @@ export async function startProvider(t, { appOrigin, redirectTarget, chatEvents }
         };
         if (chatEvents) {
             for (const event of chatEvents) write('data: ' + event + '\n\n');
-            return response.end();
+            if (!holdChatOpen) {
+                call.completed = !response.destroyed;
+                response.end();
+            }
+            return;
         }
         if (scenario === 'hold-cr-done') {
             // The split CRLF joins two data lines in one JSON event.

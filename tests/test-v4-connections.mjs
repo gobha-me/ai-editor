@@ -39,6 +39,27 @@ test('lists models on demand and streams a loopback chat across HTTP writes', as
     assert.ok(chat.completed);
 });
 
+test('loopback fixture requires the full POST chat completions path', async t => {
+    const provider = await startProvider(t);
+    for (const [path, status] of [
+        ['/chat', 405],
+        ['/chat/wrong', 405],
+        ['/chat/completions', 200],
+    ]) {
+        await t.test(path, async () => {
+            const response = await fetch(provider.base('ok') + path, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ model: localModel, messages, stream: true }),
+                signal: AbortSignal.timeout(3000),
+            });
+            const body = await response.text();
+            assert.equal(response.status, status);
+            if (status === 200) assert.match(body, /data: \[DONE\]/);
+        });
+    }
+});
+
 test('accepts a typed model when listing is absent and maps safe HTTP and SSE errors', async t => {
     const { createConnection } = await loadClient();
     const provider = await startProvider(t);
@@ -59,7 +80,7 @@ test('accepts a typed model when listing is absent and maps safe HTTP and SSE er
 
 test('rejects malformed choice events and invalid completion reasons', async t => {
     const { createConnection } = await loadClient();
-    for (const [name, choices, completion = '[DONE]'] of [
+    for (const [name, choices, completion = '[DONE]', holdChatOpen = false] of [
         ['numeric delta before DONE', [{ delta: 42 }]],
         ['array delta before DONE', [{ delta: [] }]],
         ['null delta before DONE', [{ delta: null }]],
@@ -70,14 +91,21 @@ test('rejects malformed choice events and invalid completion reasons', async t =
         ['boolean finish reason before EOF', [{ delta: { content: 'partial' }, finish_reason: true }], null],
         ['blank finish reason before EOF', [{ finish_reason: ' ' }], null],
         ['error finish reason before DONE', [{ delta: {}, finish_reason: 'error' }]],
+        ['padded error finish reason before DONE', [{ delta: {}, finish_reason: 'error ' }]],
+        ['held-open blank finish reason before DONE', [{ delta: {}, finish_reason: ' \t' }], '[DONE]', true],
+        ['held-open error finish reason before DONE', [{ delta: {}, finish_reason: 'error' }], '[DONE]', true],
+        ['held-open padded error finish reason before DONE',
+            [{ delta: {}, finish_reason: '\t error ' }], '[DONE]', true],
         ['DONE without any choices', []],
     ]) {
         await t.test(name, async t => {
             const chatEvents = [JSON.stringify({ choices })];
             if (completion) chatEvents.push(completion);
-            const provider = await startProvider(t, { chatEvents });
+            const provider = await startProvider(t, { chatEvents, holdChatOpen });
             const client = createConnection({ baseUrl: provider.base('choice-events') });
-            await assert.rejects(collect(client.streamChat({ model: localModel, messages })), safeError('stream'));
+            const signal = AbortSignal.timeout(3000);
+            await assert.rejects(collect(client.streamChat({ model: localModel, messages, signal })), safeError('stream'));
+            if (holdChatOpen) assert.equal(provider.calls[0].completed, false);
         });
     }
 });
@@ -89,6 +117,15 @@ test('accepts role-only, finish-only, and usage events', async t => {
         '{"choices":[{"delta":{"content":"Local café"}}]}',
         '{"choices":[{"finish_reason":"stop"}]}',
         '{"choices":[],"usage":{"completion_tokens":2}}',
+    ] });
+    const client = createConnection({ baseUrl: provider.base('choice-events') });
+    assert.deepEqual(await collect(client.streamChat({ model: localModel, messages })), ['Local café']);
+});
+
+test('accepts a nonblank custom finish reason at EOF', async t => {
+    const { createConnection } = await loadClient();
+    const provider = await startProvider(t, { chatEvents: [
+        '{"choices":[{"delta":{"content":"Local café"},"finish_reason":" custom "}]}',
     ] });
     const client = createConnection({ baseUrl: provider.base('choice-events') });
     assert.deepEqual(await collect(client.streamChat({ model: localModel, messages })), ['Local café']);
