@@ -87,6 +87,11 @@ async function openShell(browser, url, viewport, offline, t, hasTouch = false) {
         }
         t.diagnostic(`Successful local requests: ${[...localAssets].sort().join(', ')}. Outside mount: 0. Failures: 0.`);
     });
+    const interFaces = await page.evaluate(() => [...document.fonts]
+        .filter(face => face.family === 'Inter' && face.style === 'normal')
+        .map(face => [face.weight, face.status]).sort());
+    assert.deepEqual(interFaces, [['400', 'loaded'], ['600', 'loaded']],
+        'Both bundled Inter faces must decode');
     return page;
 }
 
@@ -234,6 +239,7 @@ test('v4 workbench under a nested mount', async t => {
             await scrollToEnd(files);
             await tabTo(filesDivider);
             await tabTo(editor);
+            await scrollToEnd(editor);
             await tabTo(chatDivider);
             await tabTo(chat);
             await scrollToEnd(chat);
@@ -259,6 +265,8 @@ test('v4 workbench under a nested mount', async t => {
             const pointer = hasTouch ? 'coarse' : 'fine';
             await t.test(`${width}×200 ${pointer} dividers leave pane edges usable`, async t => {
                 const page = await openShell(browser, url, { width, height: 200 }, false, t, hasTouch);
+                // Size Chromium's scrollbars for these drag tests, including on overlay-scrollbar platforms.
+                await page.addStyleTag({ content: '.pane::-webkit-scrollbar { width: 15px; }' });
                 assert.equal(await page.evaluate(pointer => matchMedia(`(pointer: ${pointer})`).matches, pointer), true);
                 const editor = page.locator('#editor-pane');
                 for (const [side, beforeId, afterId, otherId, dx] of [
@@ -275,22 +283,24 @@ test('v4 workbench under a nested mount', async t => {
                         const { right, top } = element.getBoundingClientRect();
                         const { left } = document.getElementById(afterId).getBoundingClientRect();
                         const y = top + 30;
-                        const scrollbar = element.offsetWidth - element.clientWidth;
+                        const { borderLeftWidth, borderRightWidth } = getComputedStyle(element);
+                        const rightBorder = parseFloat(borderRightWidth);
+                        const scrollbar = element.offsetWidth - element.clientWidth - parseFloat(borderLeftWidth) - rightBorder;
+                        const scrollbarX = Math.floor(right - rightBorder - scrollbar / 2);
                         const paneAt = x => document.elementFromPoint(x, y)?.closest('.pane')?.id;
-                        return { right, left, y, scrollbar, hits: [paneAt(right - 1), paneAt(left + 1)] };
+                        return { right, left, y, scrollbar, scrollbarX, scrollTop: element.scrollTop, hits: [paneAt(right - 1), paneAt(left + 1)] };
                     }, afterId);
                     t.diagnostic(`${side}: divider [${box.x}, ${box.x + box.width}], adjacent edges [${geometry.right}, ${geometry.left}], measured scrollbar ${geometry.scrollbar}px`);
-                    if (geometry.scrollbar > 0) {
-                        const x = Math.floor(geometry.right - geometry.scrollbar / 2);
-                        await page.mouse.move(x, geometry.y);
-                        await page.mouse.down();
-                        await page.mouse.move(x + 1, geometry.y + 46, { steps: 5 });
-                        await page.mouse.up();
-                        assert.equal(Number(await divider.getAttribute('aria-valuenow')), initialValue,
-                            'Dragging the scrollbar thumb must leave the divider at its previous value');
-                        await page.waitForFunction(id => document.getElementById(id).scrollTop > 0, beforeId);
-                        t.diagnostic(`${beforeId}: thumb drag scrolled to ${await before.evaluate(element => element.scrollTop)}px with divider value ${initialValue}`);
-                    }
+                    assert.ok(geometry.scrollbar > 0, `${beforeId} must have a positive-width scrollbar gutter`);
+                    assert.equal(geometry.scrollTop, 0);
+                    await page.mouse.move(geometry.scrollbarX, geometry.y);
+                    await page.mouse.down();
+                    await page.mouse.move(geometry.scrollbarX + 1, geometry.y + 46, { steps: 5 });
+                    await page.mouse.up();
+                    assert.equal(Number(await divider.getAttribute('aria-valuenow')), initialValue,
+                        'Dragging the scrollbar thumb must leave the divider at its previous value');
+                    await page.waitForFunction(id => document.getElementById(id).scrollTop > 0, beforeId);
+                    t.diagnostic(`${beforeId}: thumb drag scrolled to ${await before.evaluate(element => element.scrollTop)}px with divider value ${initialValue}`);
                     assert.equal(box.width, hasTouch ? 44 : 24);
                     assert.deepEqual([box.x, box.x + box.width], [geometry.right, geometry.left]);
                     assert.deepEqual(geometry.hits, [beforeId, afterId]);
