@@ -80,6 +80,8 @@ test('accepts a typed model when listing is absent and maps safe HTTP and SSE er
 
 test('rejects malformed choice events and invalid completion reasons', async t => {
     const { createConnection } = await loadClient();
+    const priorContent = 'Earlier content';
+    const priorDelta = JSON.stringify({ choices: [{ delta: { content: priorContent } }] });
     for (const [name, choices, completion = '[DONE]', holdChatOpen = false] of [
         ['numeric delta before DONE', [{ delta: 42 }]],
         ['array delta before DONE', [{ delta: [] }]],
@@ -90,21 +92,26 @@ test('rejects malformed choice events and invalid completion reasons', async t =
         ['null finish reason without a delta', [{ finish_reason: null }]],
         ['boolean finish reason before EOF', [{ delta: { content: 'partial' }, finish_reason: true }], null],
         ['blank finish reason before EOF', [{ finish_reason: ' ' }], null],
+        ['blank finish reason before DONE', [{ delta: {}, finish_reason: ' \t' }]],
         ['error finish reason before DONE', [{ delta: {}, finish_reason: 'error' }]],
         ['padded error finish reason before DONE', [{ delta: {}, finish_reason: 'error ' }]],
-        ['held-open blank finish reason before DONE', [{ delta: {}, finish_reason: ' \t' }], '[DONE]', true],
-        ['held-open error finish reason before DONE', [{ delta: {}, finish_reason: 'error' }], '[DONE]', true],
-        ['held-open padded error finish reason before DONE',
-            [{ delta: {}, finish_reason: '\t error ' }], '[DONE]', true],
+        ['held-open blank finish reason without DONE', [{ delta: {}, finish_reason: ' \t' }], null, true],
+        ['held-open error finish reason without DONE', [{ delta: {}, finish_reason: 'error' }], null, true],
+        ['held-open padded error finish reason without DONE',
+            [{ delta: {}, finish_reason: '\t error ' }], null, true],
         ['DONE without any choices', []],
     ]) {
         await t.test(name, async t => {
-            const chatEvents = [JSON.stringify({ choices })];
+            const chatEvents = choices.length ? [priorDelta] : [];
+            chatEvents.push(JSON.stringify({ choices }));
             if (completion) chatEvents.push(completion);
             const provider = await startProvider(t, { chatEvents, holdChatOpen });
             const client = createConnection({ baseUrl: provider.base('choice-events') });
             const signal = AbortSignal.timeout(3000);
-            await assert.rejects(collect(client.streamChat({ model: localModel, messages, signal })), safeError('stream'));
+            const stream = client.streamChat({ model: localModel, messages, signal });
+            if (choices.length) assert.deepEqual(await stream.next(), { done: false, value: priorContent });
+            await assert.rejects(collect(stream), safeError('stream'));
+            assert.equal(signal.aborted, false, 'Expected a stream error before the abort deadline');
             if (holdChatOpen) assert.equal(provider.calls[0].completed, false);
         });
     }
