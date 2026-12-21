@@ -106,18 +106,35 @@ async function* serverEvents(body) {
     }
 }
 
+function decodePathname(pathname) {
+    // Decode percent-encoded byte runs independently so malformed escapes cannot hide a key elsewhere.
+    const decoder = new TextDecoder('utf-8', { ignoreBOM: true });
+    return pathname.replace(/(?:%[0-9a-f]{2})+/gi, run => {
+        const bytes = Uint8Array.from(run.matchAll(/%([0-9a-f]{2})/gi),
+            ([, hex]) => Number.parseInt(hex, 16));
+        return decoder.decode(bytes);
+    });
+}
+
 export function createConnection({ baseUrl, apiKey = '', preset }) {
     const base = normalizeBaseUrl(baseUrl);
     const key = apiKey.trim();
-    const url = URL.parse(base);
+    const input = baseUrl.trim();
+    const url = URL.parse(input);
     if (key) {
-        let decodedBase = base;
-        try {
-            decodedBase = decodeURIComponent(base);
-        } catch {
-            // The URL parser accepts literal percent signs in endpoint paths.
-        }
-        if (baseUrl.includes(key) || decodedBase.includes(key)) {
+        const { href, origin, pathname } = url;
+        // The original path can contain exact segments removed by URL normalization.
+        const keyInBase = key.length >= 16
+            ? baseUrl.includes(key) || href.includes(key) || (origin + decodePathname(pathname)).includes(key)
+            : input.split('/').slice(3).includes(key) || pathname.split('/').some(segment => {
+                if (segment === key) return true;
+                try {
+                    return decodeURIComponent(segment) === key;
+                } catch {
+                    return false;
+                }
+            });
+        if (keyInBase) {
             throw new ConnectionError('base-url', 'Enter the API key in its own field and remove it from the base URL.');
         }
         if (!/^[!-~]+$/.test(key)) {

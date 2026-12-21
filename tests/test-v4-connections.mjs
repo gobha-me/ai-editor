@@ -147,6 +147,107 @@ test('dispatches CR-terminated DONE on a held-open response and preserves split 
     assert.deepEqual(provider.calls.map(call => call.completed), [false]);
 });
 
+test('allows incidental endpoint matches for short keys', async t => {
+    const { createConnection } = await loadClient();
+    const keyBelowThreshold = '0123456789abcde';
+    assert.equal(keyBelowThreshold.length, 15);
+    for (const [name, baseUrl, apiKey] of [
+        ['hostname text', 'http://localhost/v1', 'local'],
+        ['literal path text', 'https://endpoint.invalid/local-api/v1', 'local'],
+        ['decoded path text', 'https://endpoint.invalid/%6Cocal-api/v1', 'local'],
+        ['15-character key spanning path separators', 'https://endpoint.invalid/01234567/abcdef/v1', '01234567/abcdef'],
+        ['embedded 15-character key', 'https://endpoint.invalid/prefix-' + keyBelowThreshold, keyBelowThreshold],
+    ]) {
+        await t.test(name, () => assert.doesNotThrow(() => createConnection({ baseUrl, apiKey })));
+    }
+});
+
+test('rejects keys pasted into endpoint paths and retains URL restrictions', async t => {
+    const { createConnection } = await loadClient();
+    const origin = 'https://endpoint.invalid';
+    const keyAtThreshold = '0123456789abcdef';
+    assert.equal(keyAtThreshold.length, 16);
+    for (const [name, baseUrl, apiKey] of [
+        ['exact short key segment', origin + '/api/local/v1', 'local'],
+        ['exact decoded short key segment', origin + '/api/%6Cocal/v1', 'local'],
+        ['embedded 16-character key', origin + '/before-' + keyAtThreshold + '-after/v1', keyAtThreshold],
+        ['embedded decoded 16-character key', origin + '/before-%30123456789abcdef-after/v1', keyAtThreshold],
+        ['long key with encoded separator', origin + '/before-0123456789%2Fabcdef-after/v1', '0123456789/abcdef'],
+        ['long key with literal escape and separator', origin + '/0123456789%2D/abcdef/v1', '0123456789%2D/abcdef'],
+        ['long key across literal and encoded separators with malformed escapes',
+            origin + '/%ZZ/%FF%30123456789/abc%2Fdef%broken/v1', '0123456789/abc/def'],
+        ['long key with a trailing separator', origin + '/0123456789abcde/', '0123456789abcde/'],
+        ['long key in authority', 'https://prefix-' + keyAtThreshold + '.invalid/v1', keyAtThreshold],
+        ['userinfo', 'https://fixture@endpoint.invalid/v1', 'local'],
+        ['query', origin + '/v1?fixture=value', 'local'],
+        ['fragment', origin + '/v1#fixture', 'local'],
+        ['backslash', origin + '/api\\v1', 'local'],
+        ['non-HTTP(S) scheme', 'ftp://endpoint.invalid/v1', 'local'],
+    ]) {
+        await t.test(name, () => assert.throws(() => createConnection({ baseUrl, apiKey }), { code: 'base-url' }));
+    }
+});
+
+test('rejects a pasted short literal percent-escaped key', async () => {
+    const { createConnection } = await loadClient();
+    const apiKey = 'a%2Db';
+    const baseUrl = 'https://endpoint.invalid/a%2Db/v1';
+    assert.throws(() => createConnection({ baseUrl, apiKey }), {
+        code: 'base-url',
+        message: 'Enter the API key in its own field and remove it from the base URL.',
+    });
+});
+
+test('rejects a short literal key segment removed by URL normalization', async () => {
+    const { createConnection } = await loadClient();
+    const apiKey = 'a%2Db';
+    const baseUrl = 'https://endpoint.invalid/a%2Db/../v1';
+    assert.throws(() => createConnection({ baseUrl, apiKey }), {
+        code: 'base-url',
+        message: 'Enter the API key in its own field and remove it from the base URL.',
+    });
+});
+
+test('allows a short incidental match removed by URL normalization', async () => {
+    const { createConnection } = await loadClient();
+    const apiKey = 'a%2Db';
+    const baseUrl = 'https://endpoint.invalid/prefix-a%2Db/../v1';
+    assert.doesNotThrow(() => createConnection({ baseUrl, apiKey }));
+});
+
+test('rejects a pasted long literal slash-delimited key', async () => {
+    const { createConnection } = await loadClient();
+    const apiKey = '0123456789/abcdef';
+    const baseUrl = 'https://endpoint.invalid/0123456789/abcdef/v1';
+    assert.throws(() => createConnection({ baseUrl, apiKey }), {
+        code: 'base-url',
+        message: 'Enter the API key in its own field and remove it from the base URL.',
+    });
+});
+
+test('rejects a pasted long key spanning the hostname and path', async t => {
+    const { createConnection } = await loadClient();
+    const apiKey = 'point.invalid/v1';
+    assert.equal(apiKey.length, 16);
+    for (const [name, baseUrl] of [
+        ['literal path', 'https://endpoint.invalid/v1'],
+        ['percent-encoded path', 'https://endpoint.invalid/%761'],
+    ]) {
+        await t.test(name, () => assert.throws(() => createConnection({ baseUrl, apiKey }), {
+            code: 'base-url',
+            message: 'Enter the API key in its own field and remove it from the base URL.',
+        }));
+    }
+});
+
+test('rejects a long literal key containing percent escape text within a path segment', async () => {
+    const { createConnection } = await loadClient();
+    const apiKey = 'fixture%2Dvalue1';
+    assert.equal(apiKey.length, 16);
+    const baseUrl = 'https://endpoint.invalid/before-' + apiKey + '-after/v1';
+    assert.throws(() => createConnection({ baseUrl, apiKey }), { code: 'base-url' });
+});
+
 test('rejects unsafe bases and redirects without forwarding authorization', async t => {
     const { createConnection } = await loadClient();
     const destination = await startProvider(t);
