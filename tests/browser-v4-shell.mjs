@@ -148,6 +148,8 @@ test('v4 workbench under a nested mount', async t => {
         await page.keyboard.press('Tab');
         await expectFocus(page.getByRole('button', { name: 'Chat panel' }));
         await page.keyboard.press('Tab');
+        await expectFocus(page.getByRole('button', { name: 'Settings' }));
+        await page.keyboard.press('Tab');
         await expectFocus(left);
         const previousValue = Number(await left.getAttribute('aria-valuenow'));
         await page.keyboard.press('ArrowRight');
@@ -179,6 +181,8 @@ test('v4 workbench under a nested mount', async t => {
 
         await page.keyboard.press('Shift+Tab');
         await page.keyboard.press('Shift+Tab');
+        await expectFocus(page.getByRole('button', { name: 'Settings' }));
+        await page.keyboard.press('Shift+Tab');
         const chatToggle = page.getByRole('button', { name: 'Chat panel' });
         await expectFocus(chatToggle);
         await page.keyboard.press('Space');
@@ -204,6 +208,7 @@ test('v4 workbench under a nested mount', async t => {
             if (width === 900) await page.setViewportSize({ width, height: 200 });
             const filesToggle = page.getByRole('button', { name: 'Files panel' });
             const chatToggle = page.getByRole('button', { name: 'Chat panel' });
+            const settings = page.getByRole('button', { name: 'Settings' });
             const files = page.locator('#files-pane');
             const editor = page.locator('#editor-pane');
             const chat = page.locator('#chat-pane');
@@ -235,6 +240,7 @@ test('v4 workbench under a nested mount', async t => {
             await tabTo(page.getByRole('link', { name: 'Skip to editor' }));
             await tabTo(filesToggle);
             await tabTo(chatToggle);
+            await tabTo(settings);
             await tabTo(files);
             await scrollToEnd(files);
             await tabTo(filesDivider);
@@ -244,7 +250,7 @@ test('v4 workbench under a nested mount', async t => {
             await tabTo(chat);
             await scrollToEnd(chat);
 
-            for (const target of [chatDivider, editor, filesDivider, files, chatToggle]) {
+            for (const target of [chatDivider, editor, filesDivider, files, settings, chatToggle]) {
                 await tabTo(target, 'Shift+Tab');
             }
             await page.keyboard.press('Space');
@@ -254,6 +260,7 @@ test('v4 workbench under a nested mount', async t => {
             assert.equal(await chat.isVisible(), false);
             assert.equal(await page.getByRole('separator').count(), 0);
             await tabTo(chatToggle);
+            await tabTo(settings);
             await tabTo(editor);
             await page.keyboard.press('Tab');
             assert.equal(await page.evaluate(() => document.activeElement.tagName), 'BODY');
@@ -351,6 +358,8 @@ test('v4 workbench under a nested mount', async t => {
         await capture(page, 'mobile-320-editor');
 
         await page.keyboard.press('Tab');
+        await page.keyboard.press('Tab');
+        await expectFocus(page.getByRole('button', { name: 'Settings' }));
         await page.keyboard.press('Tab');
         await expectFocus(editor);
         await page.keyboard.press('ArrowRight');

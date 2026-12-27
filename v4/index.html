@@ -7,6 +7,7 @@
     <link rel="icon" type="image/svg+xml" href="./assets/mark.svg">
     <link rel="stylesheet" href="./shell.css">
     <script defer src="./shell.js"></script>
+    <script type="module" src="./connections.js"></script>
 </head>
 <body>
     <a class="skip-link" href="#editor-pane">Skip to editor</a>
@@ -33,6 +34,10 @@
                 <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M15 5v14"/></svg>
             </button>
         </div>
+        <button type="button" class="settings-toggle" aria-haspopup="dialog" aria-controls="settings">
+            <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/><path d="M8 4v4m8 2v4m-5 2v4"/></svg>
+            Settings
+        </button>
     </header>
 
     <nav class="panel-nav" aria-label="Panel navigation" hidden>
@@ -127,6 +132,75 @@
             </aside>
         </div>
     </main>
+    <dialog id="settings" class="settings-dialog" aria-labelledby="settings-title">
+        <header class="settings-header">
+            <h2 id="settings-title">Settings</h2>
+            <button type="button" id="close-settings">Close</button>
+        </header>
+        <div role="tablist" class="settings-tabs" aria-label="Settings sections">
+            <button type="button" id="connections-tab" role="tab" aria-controls="connections"
+                aria-selected="true" autofocus>Connections</button>
+        </div>
+        <section id="connections" role="tabpanel" aria-labelledby="connections-tab">
+            <div class="connection-fields">
+                <div class="connection-field">
+                    <label for="provider-preset">Provider preset</label>
+                    <select id="provider-preset">
+                        <option value="ollama">Ollama / Local LAN</option>
+                        <option value="openrouter">OpenRouter</option>
+                        <option value="venice">Venice</option>
+                        <option value="custom">Custom OpenAI-Compatible</option>
+                    </select>
+                </div>
+                <div class="connection-field">
+                    <label for="connection-base-url">Base URL</label>
+                    <input id="connection-base-url" type="url" autocomplete="off" spellcheck="false"
+                        autocapitalize="off">
+                </div>
+                <div class="connection-field connection-credentials">
+                    <label for="connection-key">API key <span>(optional)</span></label>
+                    <input id="connection-key" type="password" autocomplete="off" spellcheck="false"
+                        autocapitalize="off" aria-describedby="connection-key-help">
+                    <p id="connection-key-help" class="connection-help">Used only for this base URL. Changing the URL or leaving the page clears the key.</p>
+                </div>
+                <div class="connection-field">
+                    <label for="connection-model">Model ID</label>
+                    <input id="connection-model" type="text" autocomplete="off" spellcheck="false" autocapitalize="off">
+                </div>
+                <div id="model-list" class="connection-field" hidden>
+                    <label for="listed-models">Listed models</label>
+                    <select id="listed-models"></select>
+                </div>
+            </div>
+
+            <div class="connection-feedback">
+                <div class="connection-actions">
+                    <button type="button" id="fetch-models">Fetch Models</button>
+                    <button type="button" id="test-connection">Test Connection</button>
+                    <button type="button" id="cancel-connection" hidden>Cancel request</button>
+                </div>
+                <p id="connection-status" role="status" aria-atomic="true"></p>
+            </div>
+
+            <fieldset class="model-limits">
+                <legend>Model limits</legend>
+                <div class="model-limit-fields">
+                    <div>
+                        <label for="context-limit">Context limit</label>
+                        <input id="context-limit" type="number" min="2" step="1" value="8192"
+                            aria-describedby="model-limits-help">
+                    </div>
+                    <div>
+                        <label for="reply-reserve">Reserved reply room</label>
+                        <input id="reply-reserve" type="number" min="1" step="1" value="2048"
+                            aria-describedby="model-limits-help">
+                    </div>
+                </div>
+                <p id="model-limits-help" class="connection-help">Limits are in tokens and apply to this model and endpoint for this tab.</p>
+                <button type="button" id="save-model-limits">Save model limits</button>
+            </fieldset>
+        </section>
+    </dialog>
     <p id="resize-help" hidden>Use Left and Right Arrow to resize, Home or End for the limits, and Enter to reset panel widths.</p>
 </body>
 </html>
