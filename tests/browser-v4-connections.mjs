@@ -91,9 +91,9 @@ test('v4 Settings Connections uses only loopback with a nested shell mount', asy
     });
     t.after(() => browser.close());
 
-    async function openPage(t, width, offline = false) {
+    async function openPage(t, width, offline = false, height = 720) {
         const context = await browser.newContext({
-            viewport: { width, height: 720 }, offline, serviceWorkers: 'block',
+            viewport: { width, height }, offline, serviceWorkers: 'block',
         });
         t.after(() => context.close());
         const attempts = [];
@@ -266,6 +266,22 @@ test('v4 Settings Connections uses only loopback with a nested shell mount', asy
         assert.equal(await reopened.panel.getByLabel('Model ID').inputValue(), '');
         assert.ok(await reopened.panel.getByLabel('API key').evaluate(element => element.value === ''));
     });
+
+    for (const [width, height] of [[360, 640], [320, 720]]) {
+        await t.test(`the complete CORS message stays visible at ${width}×${height} with keyboard focus intact`, async t => {
+            const page = await openPage(t, width, false, height);
+            const { panel } = await openSettings(page, width);
+            const action = panel.getByRole('button', { name: 'Test Connection' });
+            const status = panel.getByRole('status');
+            await panel.getByLabel('Base URL').fill(provider.base('no-cors'));
+            await panel.getByLabel('Model ID').fill(localModel);
+            await action.focus();
+            await page.keyboard.press('Enter');
+            await expectText(status, /browser.*network.*CORS.*OLLAMA_ORIGINS/i);
+            await expectVisibleStatus(status);
+            await expectKeyboardFocus(action);
+        });
+    }
 
     await t.test('safe errors, real cross-origin failure, redirect isolation and cancellation', async t => {
         const page = await openPage(t, 1280);

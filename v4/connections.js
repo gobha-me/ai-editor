@@ -37,6 +37,14 @@ function announce(text, kind = '') {
     status.dataset.kind = kind;
 }
 
+function revealStatus() {
+    const bounds = status.getBoundingClientRect();
+    const top = dialog.getBoundingClientRect().top + dialog.clientTop;
+    const bottom = top + dialog.clientHeight;
+    if (bounds.top < top) dialog.scrollTop += Math.floor(bounds.top - top);
+    else if (bounds.bottom > bottom) dialog.scrollTop += Math.ceil(bounds.bottom - bottom);
+}
+
 function modelKey() {
     const id = model.value.trim();
     if (!id) return null;
@@ -182,7 +190,7 @@ async function runRequest(button) {
         // Only this client’s fixed, actionable messages can reach the screen.
         announce(error instanceof ConnectionError ? error.message : 'The request failed. Check the endpoint and try again.', 'error');
     } finally {
-        finishRequest(request);
+        if (finishRequest(request) && dialog.open) revealStatus();
     }
 }
 
