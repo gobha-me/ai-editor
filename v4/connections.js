@@ -1,4 +1,5 @@
 import { ConnectionError, createConnection, normalizeBaseUrl } from './connection-client.js';
+import { mountGitConnection } from './git-connection-ui.mjs';
 
 // Presets populate a field. Only the two explicit network actions use these destinations.
 const presets = {
@@ -9,6 +10,9 @@ const presets = {
 
 const launcher = document.querySelector('.settings-toggle');
 const dialog = document.getElementById('settings');
+const closeSettings = document.getElementById('close-settings');
+const settingsTabs = [...dialog.querySelectorAll('[role="tab"]')];
+const settingsPanels = settingsTabs.map(tab => document.getElementById(tab.getAttribute('aria-controls')));
 const preset = document.getElementById('provider-preset');
 const base = document.getElementById('connection-base-url');
 const key = document.getElementById('connection-key');
@@ -37,8 +41,9 @@ function announce(text, kind = '') {
     status.dataset.kind = kind;
 }
 
-function revealStatus() {
-    const bounds = status.getBoundingClientRect();
+function revealStatus(element = status) {
+    if (!element.getClientRects().length) return;
+    const bounds = element.getBoundingClientRect();
     const top = dialog.getBoundingClientRect().top + dialog.clientTop;
     const bottom = top + dialog.clientHeight;
     if (bounds.top < top) dialog.scrollTop += Math.floor(bounds.top - top);
@@ -194,10 +199,46 @@ async function runRequest(button) {
     }
 }
 
+const git = mountGitConnection(dialog, revealStatus);
+
+function selectSettingsTab(index) {
+    settingsTabs.forEach((tab, current) => {
+        const selected = current === index;
+        tab.setAttribute('aria-selected', selected);
+        tab.tabIndex = selected ? 0 : -1;
+        settingsPanels[current].hidden = !selected;
+    });
+    if (index === 0) git.deactivate();
+    dialog.scrollTop = 0;
+}
+
+settingsTabs.forEach((tab, index) => {
+    tab.addEventListener('click', () => selectSettingsTab(index));
+    tab.addEventListener('keydown', event => {
+        const indexes = {
+            ArrowLeft: (index + settingsTabs.length - 1) % settingsTabs.length,
+            ArrowRight: (index + 1) % settingsTabs.length,
+            Home: 0,
+            End: settingsTabs.length - 1,
+        };
+        if (!Object.hasOwn(indexes, event.key)) return;
+        event.preventDefault();
+        const next = indexes[event.key];
+        selectSettingsTab(next);
+        settingsTabs[next].focus();
+    });
+});
+
 launcher.addEventListener('click', () => dialog.showModal());
-document.getElementById('close-settings').addEventListener('click', () => dialog.close());
+closeSettings.addEventListener('click', () => {
+    git.reset();
+    dialog.close();
+});
+dialog.addEventListener('cancel', () => git.reset());
 dialog.addEventListener('close', () => {
     if (stopRequest()) announce('Request cancelled.');
+    git.reset();
+    selectSettingsTab(0);
     launcher.focus();
 });
 preset.addEventListener('change', () => {
@@ -225,6 +266,7 @@ cancel.addEventListener('click', () => {
 window.addEventListener('pagehide', () => {
     if (stopRequest()) announce('Request cancelled.');
     clearKey();
+    git.reset();
 });
 
 base.value = presetBase();

@@ -226,6 +226,99 @@ button { font-family: inherit; }
 
 .file-state .icon { margin-block-start: .125rem; }
 
+.workspace-button {
+    min-block-size: 2rem;
+    max-inline-size: 100%;
+    padding: .375rem .625rem;
+    border: 1px solid var(--control-border);
+    border-radius: .375rem;
+    color: var(--accent);
+    background: var(--paper);
+    font-size: .8125rem;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+}
+
+#workspace-open { margin-block-start: .625rem; }
+.workspace-button:hover { background: var(--tint); }
+.workspace-button:is(:disabled, [aria-disabled='true']) { color: var(--muted); cursor: default; }
+
+.workspace-tree, .workspace-tree ul { list-style: none; margin: .25rem 0 0; padding: 0; }
+.workspace-tree ul:not(:empty) {
+    margin-inline-start: .375rem;
+    padding-inline-start: .375rem;
+    border-inline-start: 1px solid var(--line);
+}
+
+.workspace-tree :is(summary, button) {
+    min-block-size: 1.875rem;
+    width: 100%;
+    padding: .3125rem .375rem;
+    border: 0;
+    border-radius: .25rem;
+    color: var(--ink);
+    background: transparent;
+    font-size: .8125rem;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+    text-align: start;
+    unicode-bidi: plaintext;
+    cursor: pointer;
+}
+
+.workspace-tree :is(summary, button):hover, .workspace-tree [aria-current='true'] { background: var(--tint); }
+.workspace-tree ul ul ul:not(:empty) { margin-inline-start: 0; padding-inline-start: 0; border: 0; }
+
+#workspace-dialog {
+    width: min(24rem, calc(100% - 1.5rem));
+    padding: 0;
+    border: 1px solid var(--control-border);
+    border-radius: .625rem;
+    color: var(--ink);
+    background: var(--paper);
+}
+
+#workspace-dialog::backdrop { background: rgb(18 43 35 / 40%); }
+.workspace-dialog-body { padding: 1rem; }
+.workspace-dialog-body h2 { margin-block-end: .75rem; font-size: 1rem; }
+.workspace-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+#workspace-dialog-status { color: var(--muted); font-size: .8125rem; overflow-wrap: anywhere; }
+#workspace-dialog-status:not(:empty) { margin-block-start: .75rem; }
+#git-workspace { margin-block-start: .75rem; }
+#git-workspace > *, #git-workspace-approval { display: grid; gap: .5rem; }
+#git-workspace-approval { justify-items: start; overflow-wrap: anywhere; }
+
+.file-editor {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-inline-size: 0;
+    padding: .75rem;
+    gap: .5rem;
+}
+
+.file-tools { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+#open-file-path { flex: 1 1 10rem; min-inline-size: 0; font-size: .875rem; unicode-bidi: plaintext; }
+#file-status { color: var(--muted); font-size: .8125rem; }
+
+#file-content {
+    flex: 1;
+    inline-size: 100%;
+    min-block-size: 12rem;
+    padding: .625rem;
+    border: 1px solid var(--control-border);
+    border-radius: .375rem;
+    color: var(--ink);
+    background: var(--paper);
+    resize: vertical;
+    font: .875rem/1.5 ui-monospace, monospace;
+}
+
+@media (pointer: coarse) {
+    .workspace-button, .workspace-tree :is(summary, button) { min-block-size: 44px; }
+}
+
 .editor, .chat-pane > aside {
     display: flex;
     flex-direction: column;
@@ -489,6 +582,9 @@ button { font-family: inherit; }
 .settings-header h2 { font-size: 1.125rem; }
 
 .settings-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .5rem;
     padding: .5rem 1.25rem;
     border-block-end: 1px solid var(--line);
     background: var(--pane);
@@ -513,10 +609,11 @@ button { font-family: inherit; }
 
 .connection-field { display: grid; min-inline-size: 0; gap: .25rem; }
 .connection-credentials { grid-column: 1 / -1; }
-.settings-dialog label, .model-limits legend { font-size: .875rem; font-weight: 600; }
+#git-workspace label, .settings-dialog label, .model-limits legend { font-size: .875rem; font-weight: 600; }
 .settings-dialog label span, .connection-help { color: var(--muted); font-weight: 400; }
 
-.settings-dialog :is(input, select) {
+.settings-dialog :is(input, select),
+#git-workspace :is(input, select) {
     inline-size: 100%;
     min-inline-size: 0;
     min-block-size: 40px;
@@ -550,19 +647,33 @@ button { font-family: inherit; }
 
 .connection-feedback { display: grid; gap: .375rem; }
 
+#git-connection-form { display: grid; gap: 1rem; }
+#git-approval {
+    display: grid;
+    justify-items: start;
+    gap: .5rem;
+    padding: .625rem .75rem;
+    border: 1px solid var(--line);
+    border-radius: .375rem;
+    background: var(--pane);
+}
+
 .connection-actions {
     display: flex;
     flex-wrap: wrap;
     gap: .5rem;
 }
 
-#test-connection {
+:is(#test-connection, #test-git-connection, #approve-git-connection) {
     color: var(--paper);
     background: var(--accent);
 }
 
-#test-connection:hover { background: var(--ink); }
-#test-connection:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+:is(#test-connection, #test-git-connection, #approve-git-connection):hover { background: var(--ink); }
+:is(#test-connection, #test-git-connection, #approve-git-connection):focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+}
 
 .settings-dialog button[aria-disabled='true'] {
     color: var(--muted);
@@ -570,16 +681,16 @@ button { font-family: inherit; }
     cursor: default;
 }
 
-#test-connection[aria-disabled='true'] { color: var(--muted); background: var(--pane); }
+:is(#test-connection, #test-git-connection)[aria-disabled='true'] { color: var(--muted); background: var(--pane); }
 
-#connection-status {
+:is(#connection-status, #git-connection-status) {
     min-block-size: 1.5em;
     color: var(--muted);
     font-size: .875rem;
 }
 
-#connection-status[data-kind='success'] { color: var(--accent); font-weight: 600; }
-#connection-status[data-kind='error'] { color: var(--ink); font-weight: 600; }
+:is(#connection-status, #git-connection-status)[data-kind='success'] { color: var(--accent); font-weight: 600; }
+:is(#connection-status, #git-connection-status)[data-kind='error'] { color: var(--ink); font-weight: 600; }
 
 @media (width >= 700px) {
     .connection-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }

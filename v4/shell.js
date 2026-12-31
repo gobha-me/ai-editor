@@ -1,3 +1,5 @@
+import { mountWorkspace } from './workspace-ui.mjs';
+
 (() => {
     const desktop = matchMedia('(min-width: 900px)');
     const coarsePointer = matchMedia('(pointer: coarse)');
@@ -205,4 +207,20 @@
         paneSizes.observe(pane.firstElementChild);
     }
     workbench.classList.add('is-ready');
+
+    const files = sides[0];
+    mountWorkspace({
+        focusEditor(target) {
+            if (!desktop.matches) selectTab(panes.indexOf(editor));
+            target.focus();
+        },
+        focusFiles(target) {
+            if (!desktop.matches) selectTab(panes.indexOf(files.pane));
+            else if (files.collapsed) {
+                files.collapsed = false;
+                renderLayout();
+            }
+            target.focus();
+        },
+    });
 })();
