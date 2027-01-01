@@ -30,7 +30,7 @@ export function mountWorkspace({ focusEditor, focusFiles }) {
     let current;
     let busy = false;
     let fileBusy = false;
-    let zipNeedsExport = false;
+    let zipHasSavedChanges = false;
 
     directoryPicker.hidden = typeof window.showDirectoryPicker !== 'function';
     folderPicker.hidden = !('webkitdirectory' in folderInput);
@@ -45,8 +45,8 @@ export function mountWorkspace({ focusEditor, focusFiles }) {
     }
 
     function canReplaceWorkspace() {
-        if (zipNeedsExport) {
-            return window.confirm('Discard unexported ZIP changes and any unsaved edits?');
+        if (zipHasSavedChanges) {
+            return window.confirm('Discard changes to this ZIP copy and any unsaved edits? To keep saved ZIP changes, make sure the exported ZIP has downloaded.');
         }
         return canReplace();
     }
@@ -58,7 +58,7 @@ export function mountWorkspace({ focusEditor, focusFiles }) {
     function showWorkspace(next) {
         workspace = next;
         current = undefined;
-        zipNeedsExport = false;
+        zipHasSavedChanges = false;
         emptyEditor.hidden = false;
         fileEditor.hidden = true;
         content.value = '';
@@ -257,8 +257,8 @@ export function mountWorkspace({ focusEditor, focusFiles }) {
         const link = document.createElement('a');
         link.href = url;
         link.download = workspace.name + '.zip';
+        // An anchor click requests a download. Keep the guard until the workspace is replaced.
         link.click();
-        zipNeedsExport = false;
         setTimeout(() => URL.revokeObjectURL(url), 30_000);
         dialogStatus.textContent = 'ZIP download started.';
     }));
@@ -286,7 +286,7 @@ export function mountWorkspace({ focusEditor, focusFiles }) {
             current.text = await saveText(workspace, current.entry, current.text, content.value);
             if (content.value !== current.text.text) content.value = current.text.text;
             if (workspace.source === 'zip') {
-                zipNeedsExport = true;
+                zipHasSavedChanges = true;
                 fileStatus.textContent = 'Saved to ZIP copy. Export ZIP to keep your changes.';
             } else {
                 fileStatus.textContent = 'File saved.';

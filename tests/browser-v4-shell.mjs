@@ -509,28 +509,36 @@ test('v4 workbench under a nested mount', async t => {
         });
         await page.getByRole('button', { name: 'Back to files' }).press('Enter');
         await launcher.press('Enter');
+
+        const [editedDownload] = await Promise.all([page.waitForEvent('download'), download.press('Enter')]);
+        await dialog.getByText('ZIP download started.').waitFor();
+        await expectFocus(download);
         const [chooseReplacement] = await Promise.all([
             page.waitForEvent('filechooser'), zip.press('Enter'),
         ]);
         const guard = page.waitForEvent('dialog', { timeout: 1_500 }).then(async prompt => {
             const message = prompt.message();
             await prompt.dismiss();
-            assert.match(message, /unexported ZIP changes/i);
+            assert.match(message, /discard changes to this ZIP copy/i);
         });
         await Promise.all([guard, chooseReplacement.setFiles({
             name: 'replacement.zip', mimeType: 'application/zip', buffer: bytes,
         })]);
+        await expectFocus(zip);
         assert.equal(await page.locator('#workspace-name').textContent(), 'reopened');
         assert.equal(await input.inputValue(), 'saved in the ZIP copy');
 
-        const [editedDownload] = await Promise.all([page.waitForEvent('download'), download.press('Enter')]);
         const savedArchive = await importZip(new File([await readFile(await editedDownload.path())], 'saved.zip'));
         assert.equal(await savedArchive.entries.get('src/hello.txt').blob.text(), 'saved in the ZIP copy');
-        const [chooseAfterExport] = await Promise.all([
+        const [chooseAgain] = await Promise.all([
             page.waitForEvent('filechooser'), zip.press('Enter'),
         ]);
-        await chooseAfterExport.setFiles({ name: 'replacement.zip', mimeType: 'application/zip', buffer: bytes });
+        await Promise.all([
+            page.waitForEvent('dialog').then(prompt => prompt.accept()),
+            chooseAgain.setFiles({ name: 'replacement.zip', mimeType: 'application/zip', buffer: bytes }),
+        ]);
         await dialog.waitFor({ state: 'hidden' });
+        await expectFocus(launcher);
         assert.equal(await page.locator('#workspace-name').textContent(), 'replacement');
     });
 
