@@ -11,6 +11,17 @@ export const limits = Object.freeze({
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const gitProviderNames = new Map([['github', 'GitHub'], ['gitlab', 'GitLab'], ['gitea', 'Gitea']]);
+let folderSaveQueue = Promise.resolve();
+
+function withFolderSaveLock(save) {
+    // Different handles and folder roots can refer to the same file. Use one lock for all folder saves.
+    const locks = globalThis.navigator?.locks;
+    if (typeof locks?.request === 'function') return locks.request('ai-editor-v4-folder-save', save);
+
+    const pending = folderSaveQueue.then(save);
+    folderSaveQueue = pending.catch(() => {});
+    return pending;
+}
 
 export function validatePath(path) {
     const parts = path.split('/');
@@ -143,24 +154,27 @@ export async function saveText(workspace, entry, original, text) {
     if (text.includes('\u0000')) throw new Error('Text files cannot contain null characters.');
     const blob = new Blob([original.bom, text.replaceAll('\n', original.newline)]);
     if (blob.size > limits.previewBytes) throw new Error('Text edits are limited to 1 MiB.');
-    workspace.checkSize(blob.size, entry.blob.size);
-    if (entry.handle) {
-        const originalBytes = new Uint8Array(original.bytes);
-        const current = await entry.handle.getFile();
-        if (current.size !== originalBytes.length
-            || new Uint8Array(await current.arrayBuffer()).some((value, index) =>
-                value !== originalBytes[index])) {
-            throw new Error('This file changed outside the editor. Reopen the folder before editing it again.');
+    async function save() {
+        workspace.checkSize(blob.size, entry.blob.size);
+        if (entry.handle) {
+            const originalBytes = new Uint8Array(original.bytes);
+            const current = await entry.handle.getFile();
+            if (current.size !== originalBytes.length
+                || new Uint8Array(await current.arrayBuffer()).some((value, index) =>
+                    value !== originalBytes[index])) {
+                throw new Error('This file changed outside the editor. Reopen the folder before editing it again.');
+            }
+            const stream = await entry.handle.createWritable();
+            try {
+                await stream.write(blob);
+                await stream.close();
+            } catch (error) {
+                await stream.abort().catch(() => {});
+                throw error;
+            }
         }
-        const stream = await entry.handle.createWritable();
-        try {
-            await stream.write(blob);
-            await stream.close();
-        } catch (error) {
-            await stream.abort().catch(() => {});
-            throw error;
-        }
+        workspace.replaceFile(entry, blob);
+        return readText(blob);
     }
-    workspace.replaceFile(entry, blob);
-    return readText(blob);
+    return entry.handle ? withFolderSaveLock(save) : save();
 }

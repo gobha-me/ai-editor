@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import { limits, readDirectory, readFolderInput, readText, saveText, Workspace } from '../v4/workspace.mjs';
 import { exportZip, importZip } from '../v4/workspace-zip.mjs';
 
@@ -80,6 +81,90 @@ test('folder save aborts a failed write without changing the snapshot', async ()
     assert.equal(aborted, true);
     assert.equal(entry.blob, snapshot);
     assert.equal(workspace.size, snapshot.size);
+});
+
+test('without Web Locks, folder views in one realm compare bytes after the previous close', async t => {
+    t.mock.getter(globalThis, 'navigator', () => ({}));
+    const staged = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    let disk = new File(['original'], 'hello.txt');
+    let failClose = false;
+    let aborts = 0;
+    let reads = 0;
+    let writes = 0;
+    const open = name => readDirectory({
+        name,
+        async *values() {
+            yield {
+                name: 'hello.txt', kind: 'file',
+                async getFile() { reads++; return disk; },
+                async createWritable() {
+                    let pending;
+                    return {
+                        async write(blob) { pending = blob; writes++; staged.resolve(); },
+                        async close() {
+                            await release.promise;
+                            if (failClose) throw new Error('close failed');
+                            disk = pending;
+                        },
+                        async abort() { aborts++; throw new Error('stream already closed'); },
+                    };
+                },
+            };
+        },
+    });
+    const first = await open('first root');
+    const second = await open('second root');
+    const firstEntry = first.entries.get('hello.txt');
+    const secondEntry = second.entries.get('hello.txt');
+    const snapshot = secondEntry.blob;
+    const original = await readText(snapshot);
+    const firstSave = saveText(first, firstEntry, original, 'first edit');
+    await staged.promise;
+    const staleSave = saveText(second, secondEntry, original, 'second edit').catch(error => error);
+    try {
+        await nextTurn();
+        assert.equal(reads, 3, 'The second save must wait before reading the file');
+        assert.equal(writes, 1);
+        assert.equal(await disk.text(), 'original');
+    } finally {
+        release.resolve();
+    }
+    const saved = await firstSave;
+    assert.match((await staleSave).message, /changed outside the editor/);
+    assert.equal(await disk.text(), 'first edit');
+    assert.equal(secondEntry.blob, snapshot);
+    assert.equal(second.size, snapshot.size);
+
+    failClose = true;
+    const firstSnapshot = firstEntry.blob;
+    await assert.rejects(saveText(first, firstEntry, saved, 'next edit'), /close failed/);
+    assert.equal(aborts, 1);
+    assert.equal(firstEntry.blob, firstSnapshot);
+    assert.equal(await disk.text(), 'first edit');
+    failClose = false;
+    assert.equal((await saveText(first, firstEntry, saved, 'next edit')).text, 'next edit');
+    assert.equal(await disk.text(), 'next edit');
+});
+
+test('a rejected Web Lock request leaves the folder untouched and ZIP saves usable', async t => {
+    t.mock.getter(globalThis, 'navigator', () => ({
+        locks: {
+            async request() { throw new DOMException('Web Locks denied', 'SecurityError'); },
+        },
+    }));
+    const snapshot = new File(['original'], 'hello.txt');
+    const original = await readText(snapshot);
+    const workspace = new Workspace('folder', 'folder');
+    workspace.add('hello.txt', 'file', snapshot, {
+        getFile() { assert.fail('A denied lock must stop the save before reading the file'); },
+    });
+    const entry = workspace.entries.get('hello.txt');
+    await assert.rejects(saveText(workspace, entry, original, 'edit'), { name: 'SecurityError' });
+    assert.equal(entry.blob, snapshot);
+    const zip = new Workspace('archive', 'zip');
+    zip.add('hello.txt', 'file', snapshot);
+    assert.equal((await saveText(zip, zip.entries.get('hello.txt'), original, 'edit')).text, 'edit');
 });
 
 test('ZIP import reads standard DEFLATE and descriptors and exports byte-identical files', async () => {

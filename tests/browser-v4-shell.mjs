@@ -633,4 +633,95 @@ test('v4 workbench under a nested mount', async t => {
         assert.equal(await save.getAttribute('aria-disabled'), 'false');
         assert.equal(await page.evaluate(() => window.fixture.writes), 1);
     });
+
+    await t.test('same-origin tabs serialize folder saves through close and keep a stale draft', { timeout: 20_000 }, async t => {
+        const context = await browser.newContext({ serviceWorkers: 'block' });
+        t.after(() => context.close());
+        await context.route('**/*', route => route.request().url().startsWith(url)
+            ? route.continue() : route.abort('blockedbyclient'));
+        let disk = 'original';
+        const attempts = [];
+        const reads = [];
+        const staged = Promise.withResolvers();
+        const release = Promise.withResolvers();
+        await context.exposeBinding('readFixture', ({ page }) => {
+            reads.push(page);
+            return disk;
+        });
+        await context.exposeBinding('closeFixture', async ({ page }, text) => {
+            attempts.push(page);
+            if (attempts.length === 1) return false;
+            staged.resolve();
+            await release.promise;
+            disk = text;
+            return true;
+        });
+        await context.addInitScript(() => {
+            window.showDirectoryPicker = async () => ({
+                name: location.hash.slice(1),
+                async *values() {
+                    yield {
+                        name: 'hello.txt', kind: 'file',
+                        async getFile() { return new File([await window.readFixture()], 'hello.txt'); },
+                        async createWritable() {
+                            let text;
+                            return {
+                                async write(blob) { text = await blob.text(); },
+                                async close() {
+                                    if (!await window.closeFixture(text)) throw new Error('Fixture close failed.');
+                                },
+                                async abort() { window.abortedFixture = true; },
+                            };
+                        },
+                    };
+                },
+            });
+        });
+
+        async function open(root) {
+            const page = await context.newPage();
+            page.setDefaultTimeout(4_000);
+            await page.goto(url + '#' + root);
+            assert.equal(await page.evaluate(() => typeof navigator.locks?.request), 'function');
+            await page.getByRole('button', { name: 'Open workspace' }).click();
+            await page.getByRole('button', { name: 'Open folder', exact: true }).click();
+            await page.getByRole('button', { name: 'hello.txt' }).click();
+            const draft = page.getByRole('textbox', { name: 'hello.txt' });
+            await draft.waitFor();
+            await draft.fill(root + ' edit');
+            return { page, draft, save: page.getByRole('button', { name: 'Save file' }) };
+        }
+
+        const first = await open('first');
+        const second = await open('second');
+        await first.save.click();
+        await first.page.getByText('Fixture close failed.', { exact: true }).waitFor();
+        assert.equal(await first.page.evaluate(() => window.abortedFixture), true);
+        assert.equal(disk, 'original');
+        assert.equal(await first.draft.inputValue(), 'first edit');
+
+        await first.save.click();
+        try {
+            await staged.promise;
+            await second.save.click();
+            await second.page.waitForFunction(async () => {
+                const { held, pending } = await navigator.locks.query();
+                return held.some(lock => lock.mode === 'exclusive'
+                    && pending.some(request => request.name === lock.name));
+            });
+            assert.deepEqual(reads, [first.page, second.page, first.page, first.page]);
+            assert.deepEqual(attempts, [first.page, first.page]);
+            assert.equal(disk, 'original');
+        } finally {
+            release.resolve();
+        }
+        await first.page.getByText('File saved.', { exact: true }).waitFor();
+        await second.page.getByText(/changed outside the editor/).waitFor();
+        assert.equal(await second.draft.inputValue(), 'second edit');
+        assert.equal(await second.save.getAttribute('aria-disabled'), 'false');
+        await second.draft.fill('original');
+        assert.equal(await second.save.getAttribute('aria-disabled'), 'true');
+        assert.deepEqual(attempts, [first.page, first.page]);
+        assert.equal(disk, 'first edit');
+    });
 });
