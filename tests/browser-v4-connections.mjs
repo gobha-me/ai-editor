@@ -10,9 +10,20 @@ const mount = '/intranet/tools/editor/';
 const assets = new Map([
     ['', ['index.html', 'text/html']],
     ['shell.js', ['shell.js', 'text/javascript']],
+    ['workspace-ui.mjs', ['workspace-ui.mjs', 'text/javascript']],
+    ['workspace-zip.mjs', ['workspace-zip.mjs', 'text/javascript']],
+    ['workspace.mjs', ['workspace.mjs', 'text/javascript']],
+    ['workspace-git-ui.mjs', ['workspace-git-ui.mjs', 'text/javascript']],
+    ['workspace-git.mjs', ['workspace-git.mjs', 'text/javascript']],
+    ['git-github.mjs', ['git-github.mjs', 'text/javascript']],
+    ['git-gitlab.mjs', ['git-gitlab.mjs', 'text/javascript']],
+    ['git-gitea.mjs', ['git-gitea.mjs', 'text/javascript']],
+    ['git-workspace-data.mjs', ['git-workspace-data.mjs', 'text/javascript']],
     ['shell.css', ['shell.css', 'text/css']],
     ['connections.js', ['connections.js', 'text/javascript']],
     ['connection-client.js', ['connection-client.js', 'text/javascript']],
+    ['git-connection-ui.mjs', ['git-connection-ui.mjs', 'text/javascript']],
+    ['git-connection.mjs', ['git-connection.mjs', 'text/javascript']],
     ['assets/mark.svg', ['assets/mark.svg', 'image/svg+xml']],
     ['assets/inter-latin-400-normal.woff2', ['assets/inter-latin-400-normal.woff2', 'font/woff2']],
     ['assets/inter-latin-600-normal.woff2', ['assets/inter-latin-600-normal.woff2', 'font/woff2']],
@@ -115,6 +126,9 @@ test('v4 Settings Connections uses only loopback with a nested shell mount', asy
         const page = await context.newPage();
         page.setDefaultTimeout(2500);
         page.on('pageerror', () => errors.push(true));
+        page.on('response', response => {
+            if (response.url().startsWith(appOrigin + mount) && !response.ok()) errors.push(true);
+        });
         page.on('console', message => {
             if (message.text().includes(syntheticKey)) errors.push(true);
         });

@@ -3,10 +3,11 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="git-connection-route-prefix" content="">
     <title>AI Editor Workbench</title>
     <link rel="icon" type="image/svg+xml" href="./assets/mark.svg">
     <link rel="stylesheet" href="./shell.css">
-    <script defer src="./shell.js"></script>
+    <script type="module" src="./shell.js"></script>
     <script type="module" src="./connections.js"></script>
 </head>
 <body>
@@ -19,11 +20,11 @@
         </div>
         <div class="workspace-name">
             <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7V5h6l2 2h10v12H3z"/></svg>
-            <span>Local workspace</span>
+            <span id="workspace-name">Local workspace</span>
         </div>
         <span class="mode">
             <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m14 6 4 4M4 20l5-1L20 8l-4-4L5 15z"/></svg>
-            Edit
+            <span id="workspace-mode">Edit</span>
         </span>
         <span class="environment"><span aria-hidden="true"></span>Offline</span>
         <div class="layout-controls" role="group" aria-label="Panel visibility" hidden>
@@ -66,10 +67,12 @@
                 </div>
                 <section class="pane-section" aria-labelledby="source-title">
                     <h3 id="source-title">Source tree</h3>
+                    <button class="workspace-button" id="workspace-open" type="button" aria-haspopup="dialog">Open workspace</button>
                     <div class="file-state">
                         <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 8V6h7l2 2h9v10H3z"/></svg>
-                        <p>No source loaded</p>
+                        <p id="workspace-status" role="status">No source loaded</p>
                     </div>
+                    <ul class="workspace-tree" id="workspace-tree" aria-label="Workspace files" hidden></ul>
                 </section>
                 <section class="pane-section" aria-labelledby="units-title">
                     <h3 id="units-title">Units in file</h3>
@@ -94,6 +97,15 @@
                         <h2>No file open</h2>
                         <p>Files from your workspace appear here.</p>
                     </div>
+                </div>
+                <div class="file-editor" hidden>
+                    <div class="file-tools">
+                        <button class="workspace-button" id="back-to-files" type="button">Back to files</button>
+                        <h2 id="open-file-path" tabindex="-1"></h2>
+                        <button class="workspace-button" id="save-file" type="button" aria-disabled="true" hidden>Save file</button>
+                    </div>
+                    <p id="file-status" role="status"></p>
+                    <textarea id="file-content" aria-labelledby="open-file-path" spellcheck="false" autocapitalize="off" autocomplete="off" hidden></textarea>
                 </div>
             </section>
         </div>
@@ -140,6 +152,8 @@
         <div role="tablist" class="settings-tabs" aria-label="Settings sections">
             <button type="button" id="connections-tab" role="tab" aria-controls="connections"
                 aria-selected="true" autofocus>Connections</button>
+            <button type="button" id="git-connection-tab" role="tab" aria-controls="git-connection"
+                aria-selected="false" tabindex="-1">Git Connection</button>
         </div>
         <section id="connections" role="tabpanel" aria-labelledby="connections-tab">
             <div class="connection-fields">
@@ -200,6 +214,100 @@
                 <button type="button" id="save-model-limits">Save model limits</button>
             </fieldset>
         </section>
+        <section id="git-connection" role="tabpanel" aria-labelledby="git-connection-tab" hidden>
+            <form id="git-connection-form" autocomplete="off">
+                <div class="connection-fields">
+                    <div class="connection-field">
+                        <label for="git-provider">Git provider</label>
+                        <select id="git-provider">
+                            <option value="github">GitHub</option>
+                            <option value="gitlab">GitLab</option>
+                            <option value="gitea">Gitea / Forgejo</option>
+                        </select>
+                    </div>
+                    <div class="connection-field connection-credentials">
+                        <label for="git-base-url">Git base URL</label>
+                        <input id="git-base-url" type="text" inputmode="url" autocomplete="off"
+                            spellcheck="false" autocapitalize="off" aria-describedby="git-base-help">
+                        <p id="git-base-help" class="connection-help">Use the GitHub Cloud API root or your server base. Supported API paths are /api/v3 (GitHub Enterprise), /api/v4 (GitLab), and /api/v1 (Gitea or Forgejo).</p>
+                    </div>
+                    <div class="connection-field connection-credentials">
+                        <label for="git-token">Personal access token</label>
+                        <input id="git-token" type="password" autocomplete="off" spellcheck="false"
+                            autocapitalize="off">
+                    </div>
+                </div>
+                <div class="connection-feedback">
+                    <div class="connection-actions">
+                        <button type="submit" id="test-git-connection">Test Connection</button>
+                        <button type="button" id="cancel-git-connection" hidden>Cancel request</button>
+                    </div>
+                    <div id="git-approval" hidden>
+                        <p id="git-destination"></p>
+                        <button type="button" id="approve-git-connection" aria-describedby="git-destination">Approve and test</button>
+                    </div>
+                    <p id="git-connection-status" role="status" aria-atomic="true"></p>
+                </div>
+            </form>
+        </section>
+    </dialog>
+    <dialog id="workspace-dialog" aria-labelledby="workspace-dialog-title">
+        <div class="workspace-dialog-body">
+            <h2 id="workspace-dialog-title">Workspace</h2>
+            <div class="workspace-actions">
+                <button class="workspace-button" id="pick-directory" type="button" hidden>Open folder</button>
+                <button class="workspace-button" id="pick-folder-input" type="button" hidden>Open folder read-only</button>
+                <button class="workspace-button" id="pick-zip" type="button">Import ZIP</button>
+                <button class="workspace-button" id="download-zip" type="button" disabled>Export ZIP</button>
+                <button class="workspace-button" id="pick-github" type="button" aria-expanded="false"
+                    aria-controls="git-workspace">Open GitHub read-only</button>
+                <button class="workspace-button" id="pick-gitlab" type="button" aria-expanded="false"
+                    aria-controls="git-workspace">Open GitLab read-only</button>
+                <button class="workspace-button" id="pick-gitea" type="button" aria-expanded="false"
+                    aria-controls="git-workspace">Open Gitea read-only</button>
+                <button class="workspace-button" id="close-workspace-dialog" type="button">Close</button>
+            </div>
+            <div id="git-workspace" hidden>
+                <form id="git-workspace-connection" autocomplete="off">
+                    <div class="connection-field">
+                        <label id="git-workspace-base-label" for="git-workspace-base">GitHub base URL</label>
+                        <input id="git-workspace-base" type="text" autocomplete="off" spellcheck="false" autocapitalize="off">
+                    </div>
+                    <div class="connection-field">
+                        <label for="git-workspace-token">Personal access token</label>
+                        <input id="git-workspace-token" type="password" autocomplete="off" spellcheck="false" autocapitalize="off">
+                    </div>
+                    <div class="workspace-actions">
+                        <button class="workspace-button" id="review-git-workspace" type="submit">Review destination</button>
+                    </div>
+                    <div id="git-workspace-approval" hidden>
+                        <p id="git-workspace-destination"></p>
+                        <button class="workspace-button" id="approve-git-workspace" type="button"
+                            aria-describedby="git-workspace-destination">Approve and list repositories</button>
+                    </div>
+                </form>
+                <div id="git-workspace-selection" hidden>
+                    <div class="workspace-actions">
+                        <button class="workspace-button" id="refresh-git-repositories" type="button">Refresh repositories</button>
+                    </div>
+                    <div class="connection-field">
+                        <label id="git-workspace-repository-label" for="git-workspace-repository">Repository</label>
+                        <select id="git-workspace-repository" disabled></select>
+                    </div>
+                    <div class="connection-field">
+                        <label for="git-workspace-branch">Branch</label>
+                        <select id="git-workspace-branch" disabled></select>
+                    </div>
+                    <div class="workspace-actions">
+                        <button class="workspace-button" id="open-git-repository" type="button" aria-disabled="true">Open repository</button>
+                        <button class="workspace-button" id="refresh-git-branches" type="button" disabled>Refresh branches</button>
+                    </div>
+                </div>
+            </div>
+            <p id="workspace-dialog-status" role="status" aria-atomic="true"></p>
+            <input id="folder-input" type="file" webkitdirectory multiple hidden>
+            <input id="zip-input" type="file" accept=".zip,application/zip" hidden>
+        </div>
     </dialog>
     <p id="resize-help" hidden>Use Left and Right Arrow to resize, Home or End for the limits, and Enter to reset panel widths.</p>
 </body>

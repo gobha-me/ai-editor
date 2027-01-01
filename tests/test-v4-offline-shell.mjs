@@ -28,6 +28,7 @@ test('the standalone v4 shell ships its runtime assets at relative paths', () =>
         const references = [
             ...runtime.matchAll(/\b(?:href|src)\s*=\s*["']([^"']+)["']/gi),
             ...runtime.matchAll(/\burl\(\s*["']?([^\s"')]+)["']?\s*\)/gi),
+            ...runtime.matchAll(/\b(?:import|from)\s+["']([^"']+)["']/g),
         ];
         for (const [, reference] of references) {
             if (reference.startsWith('#')) continue;

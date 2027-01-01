@@ -1,17 +1,19 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
 import { extname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { importZip } from '../v4/workspace-zip.mjs';
 
 const require = createRequire(new URL('../vendor/package.json', import.meta.url));
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE ?? 'playwright');
 const shell = process.env.V4_SHELL_ROOT ?? fileURLToPath(new URL('../v4/', import.meta.url));
 const mount = '/intranet/tools/editor/';
 const types = new Map([
-    ['.html', 'text/html'], ['.js', 'text/javascript'], ['.css', 'text/css'],
+    ['.html', 'text/html'], ['.js', 'text/javascript'], ['.mjs', 'text/javascript'], ['.css', 'text/css'],
     ['.svg', 'image/svg+xml'], ['.woff2', 'font/woff2'],
 ]);
 
@@ -38,7 +40,7 @@ async function startServer() {
     return server;
 }
 
-async function openShell(browser, url, viewport, offline, t, hasTouch = false) {
+async function openShell(browser, url, viewport, offline, t, hasTouch = false, setup) {
     const context = await browser.newContext({ viewport, offline, hasTouch, serviceWorkers: 'block' });
     t.after(() => context.close());
     const attempted = [];
@@ -65,6 +67,7 @@ async function openShell(browser, url, viewport, offline, t, hasTouch = false) {
     });
 
     const page = await context.newPage();
+    if (setup) await page.addInitScript(setup);
     page.setDefaultTimeout(4_000);
     page.on('pageerror', error => errors.push(error.message));
     page.on('requestfailed', request => errors.push(`${request.url()} ${request.failure().errorText}`));
@@ -81,7 +84,8 @@ async function openShell(browser, url, viewport, offline, t, hasTouch = false) {
     t.after(() => {
         assert.deepEqual(attempted, [], 'Requests outside the local shell');
         assert.deepEqual(errors, [], 'Failed resources or script errors');
-        for (const name of ['index.html', 'shell.css', 'shell.js', 'assets/mark.svg',
+        for (const name of ['index.html', 'shell.css', 'shell.js', 'workspace-ui.mjs',
+            'workspace-zip.mjs', 'workspace.mjs', 'assets/mark.svg',
             'assets/inter-latin-400-normal.woff2', 'assets/inter-latin-600-normal.woff2']) {
             assert.ok(localAssets.has(name), `Expected a successful local request for ${name}`);
         }
@@ -150,6 +154,8 @@ test('v4 workbench under a nested mount', async t => {
         await page.keyboard.press('Tab');
         await expectFocus(page.getByRole('button', { name: 'Settings' }));
         await page.keyboard.press('Tab');
+        await expectFocus(page.getByRole('button', { name: 'Open workspace' }));
+        await page.keyboard.press('Tab');
         await expectFocus(left);
         const previousValue = Number(await left.getAttribute('aria-valuenow'));
         await page.keyboard.press('ArrowRight');
@@ -181,9 +187,11 @@ test('v4 workbench under a nested mount', async t => {
 
         await page.keyboard.press('Shift+Tab');
         await page.keyboard.press('Shift+Tab');
-        await expectFocus(page.getByRole('button', { name: 'Settings' }));
+        await expectFocus(page.getByRole('button', { name: 'Open workspace' }));
         await page.keyboard.press('Shift+Tab');
+        await expectFocus(page.getByRole('button', { name: 'Settings' }));
         const chatToggle = page.getByRole('button', { name: 'Chat panel' });
+        await page.keyboard.press('Shift+Tab');
         await expectFocus(chatToggle);
         await page.keyboard.press('Space');
         assert.equal(await chat.isVisible(), false);
@@ -214,6 +222,7 @@ test('v4 workbench under a nested mount', async t => {
             const chat = page.locator('#chat-pane');
             const filesDivider = page.getByRole('separator', { name: 'Resize Files panel' });
             const chatDivider = page.getByRole('separator', { name: 'Resize Chat panel' });
+            const workspace = page.getByRole('button', { name: 'Open workspace' });
 
             async function tabTo(target, key = 'Tab') {
                 await page.keyboard.press(key);
@@ -243,6 +252,7 @@ test('v4 workbench under a nested mount', async t => {
             await tabTo(settings);
             await tabTo(files);
             await scrollToEnd(files);
+            await tabTo(workspace);
             await tabTo(filesDivider);
             await tabTo(editor);
             await scrollToEnd(editor);
@@ -250,7 +260,7 @@ test('v4 workbench under a nested mount', async t => {
             await tabTo(chat);
             await scrollToEnd(chat);
 
-            for (const target of [chatDivider, editor, filesDivider, files, settings, chatToggle]) {
+            for (const target of [chatDivider, editor, filesDivider, workspace, files, settings, chatToggle]) {
                 await tabTo(target, 'Shift+Tab');
             }
             await page.keyboard.press('Space');
@@ -379,6 +389,8 @@ test('v4 workbench under a nested mount', async t => {
         await page.keyboard.press('Tab');
         await expectFocus(page.getByRole('tabpanel', { name: 'Files' }));
         await page.keyboard.press('Tab');
+        await expectFocus(page.getByRole('button', { name: 'Open workspace' }));
+        await page.keyboard.press('Tab');
         assert.equal(await page.evaluate(() => document.activeElement.tagName), 'BODY');
 
         await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
@@ -386,5 +398,330 @@ test('v4 workbench under a nested mount', async t => {
             await tab.click();
             await expectNoHorizontalClip(page);
         }
+    });
+
+    await t.test('mobile keyboard opens an offline read-only folder and round-trips a ZIP', async t => {
+        const temp = await mkdtemp(join(tmpdir(), 'v4-folder-input-'));
+        t.after(() => rm(temp, { recursive: true, force: true }));
+        const folder = join(temp, 'demo');
+        await mkdir(join(folder, 'src'), { recursive: true });
+        await writeFile(join(folder, 'src', 'hello.txt'), 'fixture text\n');
+        await writeFile(join(folder, 'asset.bin'), Buffer.from([0, 255, 128]));
+        const page = await openShell(browser, url, { width: 320, height: 720 }, true, t, true, () => {
+            window.showDirectoryPicker = undefined;
+        });
+        const launcher = page.locator('#workspace-open');
+        const dialog = page.getByRole('dialog', { name: 'Workspace', exact: true });
+        const fallback = dialog.getByRole('button', { name: 'Open folder read-only' });
+        const zip = dialog.getByRole('button', { name: 'Import ZIP' });
+        const download = dialog.getByRole('button', { name: 'Export ZIP' });
+        const input = page.locator('#file-content');
+
+        await page.keyboard.press('Tab');
+        await page.keyboard.press('Tab');
+        await expectFocus(page.getByRole('button', { name: 'Settings' }));
+        await page.keyboard.press('Tab');
+        await page.keyboard.press('ArrowLeft');
+        await expectFocus(page.getByRole('tab', { name: 'Files' }));
+        await page.keyboard.press('Tab');
+        await page.keyboard.press('Tab');
+        await expectFocus(launcher);
+        await page.keyboard.press('Space');
+        await expectFocus(fallback);
+        assert.equal(await download.isDisabled(), true);
+        await page.keyboard.press('Tab');
+        await expectFocus(zip);
+        await page.keyboard.press('Escape');
+        await expectFocus(launcher);
+        await page.keyboard.press('Enter');
+        const [chooseFolder] = await Promise.all([
+            page.waitForEvent('filechooser'), page.keyboard.press('Enter'),
+        ]);
+        await chooseFolder.setFiles(folder);
+        await dialog.waitFor({ state: 'hidden' });
+        await expectFocus(launcher);
+        assert.equal(await page.locator('#workspace-mode').textContent(), 'Read-only');
+        assert.equal(await page.locator('#workspace-status').textContent(), '2 files loaded');
+        await expectNoHorizontalClip(page);
+
+        const sourceFile = page.getByRole('button', { name: 'src/hello.txt' });
+        await page.keyboard.press('Tab');
+        await expectFocus(page.getByRole('button', { name: 'asset.bin' }));
+        await page.keyboard.press('Tab');
+        await expectFocus(page.getByText('src', { exact: true }));
+        await page.keyboard.press('Tab');
+        await expectFocus(sourceFile);
+        await page.keyboard.press('Enter');
+        await input.waitFor();
+        await expectFocus(input);
+        assert.equal(await input.inputValue(), 'fixture text\n');
+        assert.equal(await input.getAttribute('readonly'), '');
+        assert.equal(await page.getByRole('button', { name: 'Save file' }).isVisible(), false);
+        await page.keyboard.press('Shift+Tab');
+        await expectFocus(page.getByRole('button', { name: 'Back to files' }));
+        await page.keyboard.press('Enter');
+        await expectFocus(sourceFile);
+
+        await launcher.press('Enter');
+        await page.keyboard.press('Tab');
+        await page.keyboard.press('Tab');
+        await expectFocus(download);
+        const [result] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Enter')]);
+        assert.equal(result.suggestedFilename(), 'demo.zip');
+        const bytes = await readFile(await result.path());
+        const archive = await importZip(new File([bytes], result.suggestedFilename()));
+        assert.equal(await archive.entries.get('src/hello.txt').blob.text(), 'fixture text\n');
+        assert.deepEqual(new Uint8Array(await archive.entries.get('asset.bin').blob.arrayBuffer()),
+            new Uint8Array([0, 255, 128]));
+
+        const [chooseInvalid] = await Promise.all([
+            page.waitForEvent('filechooser'), zip.press('Enter'),
+        ]);
+        await chooseInvalid.setFiles({
+            name: 'invalid.zip', mimeType: 'application/zip', buffer: Buffer.from('invalid'),
+        });
+        await dialog.getByText('The ZIP archive is damaged or unsupported.').waitFor();
+        assert.equal(await page.locator('#workspace-mode').textContent(), 'Read-only');
+        const [chooseValid] = await Promise.all([
+            page.waitForEvent('filechooser'), zip.press('Enter'),
+        ]);
+        await chooseValid.setFiles({
+            name: 'reopened.zip', mimeType: 'application/zip', buffer: bytes,
+        });
+        await dialog.waitFor({ state: 'hidden' });
+        await expectFocus(launcher);
+        assert.equal(await page.locator('#workspace-name').textContent(), 'reopened');
+        assert.equal(await page.locator('#workspace-mode').textContent(), 'ZIP copy');
+        await page.getByRole('button', { name: 'asset.bin' }).press('Enter');
+        const binaryHeading = page.getByRole('heading', { name: 'asset.bin' });
+        await binaryHeading.waitFor();
+        await expectFocus(binaryHeading);
+        assert.equal(await input.isVisible(), false);
+        assert.match(await page.locator('#file-status').textContent(), /UTF-8 text/);
+
+        await page.getByRole('button', { name: 'Back to files' }).press('Enter');
+        await sourceFile.press('Enter');
+        await input.fill('saved in the ZIP copy');
+        await page.getByRole('button', { name: 'Save file' }).press('Enter');
+        await page.waitForFunction(() => {
+            return document.querySelector('#save-file').getAttribute('aria-disabled') === 'true' &&
+                !document.querySelector('#file-content').readOnly;
+        });
+        await page.getByRole('button', { name: 'Back to files' }).press('Enter');
+        await launcher.press('Enter');
+
+        const [editedDownload] = await Promise.all([page.waitForEvent('download'), download.press('Enter')]);
+        await dialog.getByText('ZIP download started.').waitFor();
+        await expectFocus(download);
+        const [chooseReplacement] = await Promise.all([
+            page.waitForEvent('filechooser'), zip.press('Enter'),
+        ]);
+        const guard = page.waitForEvent('dialog', { timeout: 1_500 }).then(async prompt => {
+            const message = prompt.message();
+            await prompt.dismiss();
+            assert.match(message, /discard changes to this ZIP copy/i);
+        });
+        await Promise.all([guard, chooseReplacement.setFiles({
+            name: 'replacement.zip', mimeType: 'application/zip', buffer: bytes,
+        })]);
+        await expectFocus(zip);
+        assert.equal(await page.locator('#workspace-name').textContent(), 'reopened');
+        assert.equal(await input.inputValue(), 'saved in the ZIP copy');
+
+        const savedArchive = await importZip(new File([await readFile(await editedDownload.path())], 'saved.zip'));
+        assert.equal(await savedArchive.entries.get('src/hello.txt').blob.text(), 'saved in the ZIP copy');
+        const [chooseAgain] = await Promise.all([
+            page.waitForEvent('filechooser'), zip.press('Enter'),
+        ]);
+        await Promise.all([
+            page.waitForEvent('dialog').then(prompt => prompt.accept()),
+            chooseAgain.setFiles({ name: 'replacement.zip', mimeType: 'application/zip', buffer: bytes }),
+        ]);
+        await dialog.waitFor({ state: 'hidden' });
+        await expectFocus(launcher);
+        assert.equal(await page.locator('#workspace-name').textContent(), 'replacement');
+    });
+
+    await t.test('native picker cancellation preserves focus and only an explicit save writes', async t => {
+        const page = await openShell(browser, url, { width: 1280, height: 800 }, true, t, false, () => {
+            window.fixture = { text: 'original', attempts: 0, writes: 0 };
+            window.showDirectoryPicker = async ({ mode }) => {
+                window.fixture.mode = mode;
+                if (++window.fixture.attempts === 1) throw new DOMException('', 'AbortError');
+                if (window.fixture.attempts === 2) throw new DOMException('', 'NotAllowedError');
+                return {
+                    name: 'local-fixture',
+                    async *values() {
+                        yield {
+                            name: 'hello.txt', kind: 'file',
+                            async getFile() { return new File([window.fixture.text], 'hello.txt'); },
+                            async createWritable() {
+                                let data;
+                                return {
+                                    async write(blob) { data = await blob.text(); },
+                                    async close() {
+                                        window.fixture.writes++;
+                                        window.fixture.text = data;
+                                    },
+                                };
+                            },
+                        };
+                        yield {
+                            name: 'slow.txt', kind: 'file',
+                            async getFile() {
+                                const file = new File(['next file'], 'slow.txt');
+                                const read = file.arrayBuffer.bind(file);
+                                file.arrayBuffer = () => new Promise(resolve => {
+                                    window.releaseSlowFile = () => { resolve(read()); };
+                                });
+                                return file;
+                            },
+                        };
+                    },
+                };
+            };
+        });
+        const launcher = page.locator('#workspace-open');
+        const dialog = page.getByRole('dialog', { name: 'Workspace', exact: true });
+        const picker = dialog.getByRole('button', { name: 'Open folder', exact: true });
+        await launcher.press('Enter');
+        await expectFocus(picker);
+        await page.keyboard.press('Enter');
+        assert.equal(await page.locator('#workspace-status').textContent(), 'No source loaded');
+        await expectFocus(picker);
+        await page.keyboard.press('Enter');
+        await dialog.getByText('Folder access is unavailable. Try opening the folder read-only.').waitFor();
+        await page.keyboard.press('Tab');
+        await expectFocus(dialog.getByRole('button', { name: 'Open folder read-only' }));
+        await page.keyboard.press('Shift+Tab');
+        await page.keyboard.press('Enter');
+        await dialog.waitFor({ state: 'hidden' });
+        await expectFocus(launcher);
+
+        await page.keyboard.press('Tab');
+        await expectFocus(page.getByRole('button', { name: 'hello.txt' }));
+        await page.keyboard.press('Space');
+        const input = page.getByRole('textbox', { name: 'hello.txt' });
+        await input.waitFor();
+        await expectFocus(input);
+        await page.keyboard.press('End');
+        await page.keyboard.type(' edited');
+        const save = page.getByRole('button', { name: 'Save file' });
+        assert.equal(await save.getAttribute('aria-disabled'), 'false');
+        assert.deepEqual(await page.evaluate(() => window.fixture),
+            { mode: 'readwrite', attempts: 3, writes: 0, text: 'original' });
+        await page.keyboard.press('Shift+Tab');
+        await expectFocus(save);
+        await page.keyboard.press('Enter');
+        await page.getByText('File saved.', { exact: true }).waitFor();
+        await expectFocus(save);
+        assert.deepEqual(await page.evaluate(() => window.fixture),
+            { mode: 'readwrite', attempts: 3, writes: 1, text: 'original edited' });
+
+        await page.getByRole('button', { name: 'slow.txt' }).press('Enter');
+        await page.waitForFunction(() => typeof window.releaseSlowFile === 'function');
+        await input.fill('late edit during the read');
+        const guard = page.waitForEvent('dialog', { timeout: 1_500 }).then(async prompt => {
+            const message = prompt.message();
+            await prompt.dismiss();
+            assert.match(message, /discard unsaved edits/i);
+        });
+        await Promise.all([guard, page.evaluate(() => { window.releaseSlowFile(); })]);
+        await input.waitFor();
+        assert.equal(await input.inputValue(), 'late edit during the read');
+        assert.equal(await page.getByRole('button', { name: 'hello.txt' }).getAttribute('aria-current'), 'true');
+        assert.equal(await save.getAttribute('aria-disabled'), 'false');
+        assert.equal(await page.evaluate(() => window.fixture.writes), 1);
+    });
+
+    await t.test('same-origin tabs serialize folder saves through close and keep a stale draft', { timeout: 20_000 }, async t => {
+        const context = await browser.newContext({ serviceWorkers: 'block' });
+        t.after(() => context.close());
+        await context.route('**/*', route => route.request().url().startsWith(url)
+            ? route.continue() : route.abort('blockedbyclient'));
+        let disk = 'original';
+        const attempts = [];
+        const reads = [];
+        const staged = Promise.withResolvers();
+        const release = Promise.withResolvers();
+        await context.exposeBinding('readFixture', ({ page }) => {
+            reads.push(page);
+            return disk;
+        });
+        await context.exposeBinding('closeFixture', async ({ page }, text) => {
+            attempts.push(page);
+            if (attempts.length === 1) return false;
+            staged.resolve();
+            await release.promise;
+            disk = text;
+            return true;
+        });
+        await context.addInitScript(() => {
+            window.showDirectoryPicker = async () => ({
+                name: location.hash.slice(1),
+                async *values() {
+                    yield {
+                        name: 'hello.txt', kind: 'file',
+                        async getFile() { return new File([await window.readFixture()], 'hello.txt'); },
+                        async createWritable() {
+                            let text;
+                            return {
+                                async write(blob) { text = await blob.text(); },
+                                async close() {
+                                    if (!await window.closeFixture(text)) throw new Error('Fixture close failed.');
+                                },
+                                async abort() { window.abortedFixture = true; },
+                            };
+                        },
+                    };
+                },
+            });
+        });
+
+        async function open(root) {
+            const page = await context.newPage();
+            page.setDefaultTimeout(4_000);
+            await page.goto(url + '#' + root);
+            assert.equal(await page.evaluate(() => typeof navigator.locks?.request), 'function');
+            await page.getByRole('button', { name: 'Open workspace' }).click();
+            await page.getByRole('button', { name: 'Open folder', exact: true }).click();
+            await page.getByRole('button', { name: 'hello.txt' }).click();
+            const draft = page.getByRole('textbox', { name: 'hello.txt' });
+            await draft.waitFor();
+            await draft.fill(root + ' edit');
+            return { page, draft, save: page.getByRole('button', { name: 'Save file' }) };
+        }
+
+        const first = await open('first');
+        const second = await open('second');
+        await first.save.click();
+        await first.page.getByText('Fixture close failed.', { exact: true }).waitFor();
+        assert.equal(await first.page.evaluate(() => window.abortedFixture), true);
+        assert.equal(disk, 'original');
+        assert.equal(await first.draft.inputValue(), 'first edit');
+
+        await first.save.click();
+        try {
+            await staged.promise;
+            await second.save.click();
+            await second.page.waitForFunction(async () => {
+                const { held, pending } = await navigator.locks.query();
+                return held.some(lock => lock.mode === 'exclusive'
+                    && pending.some(request => request.name === lock.name));
+            });
+            assert.deepEqual(reads, [first.page, second.page, first.page, first.page]);
+            assert.deepEqual(attempts, [first.page, first.page]);
+            assert.equal(disk, 'original');
+        } finally {
+            release.resolve();
+        }
+        await first.page.getByText('File saved.', { exact: true }).waitFor();
+        await second.page.getByText(/changed outside the editor/).waitFor();
+        assert.equal(await second.draft.inputValue(), 'second edit');
+        assert.equal(await second.save.getAttribute('aria-disabled'), 'false');
+        await second.draft.fill('original');
+        assert.equal(await second.save.getAttribute('aria-disabled'), 'true');
+        assert.deepEqual(attempts, [first.page, first.page]);
+        assert.equal(disk, 'first edit');
     });
 });
